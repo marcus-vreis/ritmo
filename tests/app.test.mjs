@@ -128,3 +128,26 @@ test('config.json malformado continua avisando e usando o exemplo', async () => 
   assert.equal(app.ver('blocoAtual().atual.titulo'), 'Trabalho profundo');
   assert.equal(app.arquivos['config.json'], '{ "semana": ');
 });
+
+test('sem o preset 25/5 no config, o foco começa com o primeiro que existir', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: { '40/8': [40, 8, 20] } }) });
+  app.irPara('foco');
+  assert.match(app.$('#foco').innerHTML, /data-v="40\/8" class="on"/);
+  app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+  app.enviar('#formFoco');
+  assert.equal(app.ver('S.timer.duracaoMs') / 60000, 40);
+});
+
+test('preset retirado do config durante o bloco não trava o registro', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM });
+  app.irPara('foco');
+  app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+  app.enviar('#formFoco');
+  app.arquivos['config.json'] = configCom([], { presets: { '40/8': [40, 8, 20] } });
+  await app.clicar('data-act="recarregar"');
+  app.avancar(25);
+  app.enviar('#formReg');
+  assert.equal(app.ver('S.sessoes.length'), 1);
+  assert.equal(app.ver('S.timer.fase'), 'pausa');
+  assert.equal(app.ver('S.timer.duracaoMs') / 60000, 8);
+});

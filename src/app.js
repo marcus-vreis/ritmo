@@ -254,6 +254,8 @@ function agendarTimer() {
       T.fase === 'foco' ? `Registre o que saiu de: ${T.tarefa}` : 'Hora de voltar.');
   else ponte.cancelar('timer');
 }
+// O preset lembrado pode não existir mais no config.
+const presetValido = p => CONFIG.presets[p] ? p : Object.keys(CONFIG.presets)[0];
 function iniciarFoco(dados) {
   const ms = CONFIG.presets[dados.preset][0] * 60000;
   // A contagem até a pausa longa fica em S.ultimo: S.timer deixa de existir quando a pausa acaba.
@@ -263,7 +265,7 @@ function iniciarFoco(dados) {
   sino('inicio'); iniciarSom(dados.som); agendarTimer(); render();
 }
 function iniciarPausa() {
-  const T = S.timer, [, curta, longa] = CONFIG.presets[T.preset];
+  const T = S.timer, [, curta, longa] = CONFIG.presets[presetValido(T.preset)];
   T.ciclo = (T.ciclo || 0) + 1;
   Object.assign(S.ultimo, { ciclo: T.ciclo, cicloDia: hoje() });
   const ms = (T.ciclo % 4 === 0 ? longa ?? curta : curta) * 60000;
@@ -301,6 +303,7 @@ let formFoco = null; // escolhas do formulário antes de começar
 function renderFoco() {
   const T = S.timer, U = S.ultimo || {};
   formFoco ??= { preset: U.preset || '25/5', som: U.som || 'marrom' };
+  formFoco.preset = presetValido(formFoco.preset);
   const tarefasHoje = S.tarefas.filter(t => t.dia === hoje() && !t.feito && !t.descartada);
   const sess = S.sessoes.filter(s => s.dia === hoje());
   const minHoje = sess.reduce((a, s) => a + s.minutos, 0);
