@@ -95,9 +95,10 @@ async function carregarEstado() {
 function salvar() { ponte.salvar('estado.json', JSON.stringify(S)).catch(err => toast('Erro ao salvar: ' + err)) }
 function dia(k) { return S.dias[k] ??= { habitos: {}, campos: {}, lazer: {}, checklist: {}, fechado: false } }
 // Blocos da semana-tipo mais os eventos com data daquele dia, em ordem de horário.
+// `chave` identifica o bloco no estado (lazer marcado) e não muda quando entra ou sai um evento.
 function blocosDe(k) {
-  const ev = CONFIG.eventos.filter(e => e.data === k);
-  const L = CONFIG.semana[dataDe(k).getDay()];
+  const ev = CONFIG.eventos.filter(e => e.data === k).map(e => ({ ...e, chave: `${e.ini} ${e.titulo}` }));
+  const L = CONFIG.semana[dataDe(k).getDay()].map((x, i) => ({ ...x, chave: i }));
   return ev.length ? [...L, ...ev].sort((a, b) => minDe(a.ini) - minDe(b.ini)) : L;
 }
 function blocoAtual() {
@@ -150,7 +151,7 @@ function renderHoje() {
     }
   }
 
-  const blocos = blocosDe(k).map((x, i) => {
+  const blocos = blocosDe(k).map(x => {
     const passado = ehHoje && minDe(x.fim) <= n, agora = ehHoje && minDe(x.ini) <= n && n < minDe(x.fim);
     let acoes = '';
     if (x.rotina) {
@@ -158,7 +159,7 @@ function renderHoje() {
       acoes = `<button class="btn peq fantasma" data-act="abrirRotina" data-r="${x.rotina}">Abrir</button>
         <span class="marca-hab"><button class="${st === 'completo' ? 'on-completo' : ''}" data-act="habito" data-r="${x.rotina}" data-v="completo" title="Feito">✓</button><button class="${st === 'minimo' ? 'on-minimo' : ''}" data-act="habito" data-r="${x.rotina}" data-v="minimo" title="Mínimo: ${esc(CONFIG.rotinas[x.rotina].minimo || '')}">½</button></span>`;
     } else if (x.foco) acoes = `<button class="btn peq fantasma" data-act="focarCtx" data-ctx="${x.ctx}">Focar</button>`;
-    else if (x.lazer) acoes = `<button class="btn peq ${D.lazer[i] ? '' : 'fantasma'}" data-act="lazer" data-i="${i}">${D.lazer[i] ? 'aconteceu ✓' : 'aconteceu?'}</button>`;
+    else if (x.lazer) acoes = `<button class="btn peq ${D.lazer[x.chave] ? '' : 'fantasma'}" data-act="lazer" data-i="${esc(x.chave)}">${D.lazer[x.chave] ? 'aconteceu ✓' : 'aconteceu?'}</button>`;
     return `<div class="bloco ${passado ? 'passado' : ''} ${agora ? 'agora-b' : ''}">
       <span class="hora">${x.ini} – ${x.fim}</span>
       <span class="trilho"><span class="ponto" style="background:${cor(x.ctx)}"></span></span>
@@ -382,7 +383,7 @@ function renderSemana() {
   const horas = {};
   for (const s of S.sessoes) if (s.dia >= seg && s.dia <= dias7[6]) horas[s.ctx] = (horas[s.ctx] || 0) + s.minutos / 60;
   let lazerFeito = 0, lazerPlan = 0;
-  dias7.forEach(k => blocosDe(k).forEach((x, i) => { if (x.lazer) { lazerPlan++; if (S.dias[k]?.lazer[i]) lazerFeito++ } }));
+  dias7.forEach(k => blocosDe(k).forEach(x => { if (x.lazer) { lazerPlan++; if (S.dias[k]?.lazer[x.chave]) lazerFeito++ } }));
   const medida = (ctx, rotulo, v, meta, fmt) => `<div class="medida"><div class="topo"><span class="ponto" style="background:${cor(ctx)}"></span>${rotulo}<b>${fmt}</b></div>
     <div class="barra"><div style="width:${meta ? Math.min(100, v / meta * 100) : 0}%;background:${cor(ctx)}"></div></div></div>`;
   const metas = Object.entries(CONFIG.contextos).filter(([, c]) => c.metaHoras)

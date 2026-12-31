@@ -76,3 +76,34 @@ test('voltar ao config de exemplo refaz o lembrete', async () => {
   await app.clicar('data-act="configExemplo"');
   assert.equal(app.alarmes.ancora.titulo, 'Preparar a reunião de amanhã');
 });
+
+const LIVRE = { ini: '19:00', fim: '21:00', titulo: 'Livre', ctx: 'lazer', lazer: true };
+const ALMOCO = { ini: '12:00', fim: '13:00', titulo: 'Almoço', ctx: 'vida' };
+const DENTISTA = { data: '2026-12-29', ini: '15:00', fim: '16:00', titulo: 'Dentista', ctx: 'vida' };
+const botaoLazer = (app, titulo) => app.$('#hoje').innerHTML.split('<div class="bloco ').find(b => b.includes(`>${titulo}<`)).match(/<button[^>]*data-act="lazer"[^>]*>[^<]*/)[0];
+const lazerDaSemana = app => { app.irPara('semana'); return app.$('#semana').innerHTML.match(/Lazer que aconteceu<b>(\d+) \/ 3/)[1] };
+
+test('o lazer marcado continua no mesmo bloco quando entra um evento no dia', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: configCom([ALMOCO, LIVRE]) });
+  await app.clicar(botaoLazer(app, 'Livre'));
+  assert.match(botaoLazer(app, 'Livre'), /aconteceu ✓$/);
+  assert.equal(lazerDaSemana(app), '1');
+
+  app.arquivos['config.json'] = configCom([ALMOCO, LIVRE], { eventos: [DENTISTA] });
+  await app.clicar('data-act="recarregar"');
+  app.irPara('hoje');
+  assert.match(botaoLazer(app, 'Livre'), /aconteceu ✓$/);
+  assert.equal(lazerDaSemana(app), '1');
+});
+
+test('um evento de lazer é marcado sem mexer no bloco de lazer da semana', async () => {
+  const show = { ...DENTISTA, titulo: 'Show "ao vivo"', ctx: 'lazer', lazer: true };
+  const app = await abrir({ agora: TERCA_10H, config: configCom([ALMOCO, LIVRE], { eventos: [show] }) });
+  await app.clicar(botaoLazer(app, 'Show &quot;ao vivo&quot;'));
+  assert.match(botaoLazer(app, 'Show &quot;ao vivo&quot;'), /aconteceu ✓$/);
+  assert.match(botaoLazer(app, 'Livre'), /aconteceu\?$/);
+  assert.equal(lazerDaSemana(app), '1');
+  app.irPara('hoje');
+  await app.clicar(botaoLazer(app, 'Livre'));
+  assert.equal(lazerDaSemana(app), '2');
+});
