@@ -508,7 +508,8 @@ function gpuSemana(ini, fimExcl) {
   if (!ms && !SIS.ultima?.gpus.length) return '';
   return `<div class="linha peq muted" style="margin-top:10px">GPU ocupada no PC (treinos longos já encerrados): <b style="color:var(--ink)">${fmt1(ms / 3.6e6)} h</b></div>`;
 }
-const dur = ms => { const m = Math.round(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} h ${pad(m % 60)}` : `${m} min` };
+// Zero se o relógio do sistema voltou durante o ciclo, como no aviso do Rust.
+const dur = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${pad(m % 60)}` : `${m} min` };
 
 let hoverSpark = {}; // índice sob o mouse, por gráfico, para sobreviver às re-renderizações
 function spark(id, valores, max, rotulo, fmtV) {

@@ -328,6 +328,18 @@ test('monitor desenha zero quando a RAM vem com total 0', async () => {
   }
 });
 
+test('ciclo de GPU que termina antes de começar aparece com duração zero', async () => {
+  const inicioMs = new Date(TERCA_10H).getTime();
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('sistema');
+  app.emitir('sistema', [amostra(16e9, { ponto: 'C:', livre: 25, total: 100 }), false]);
+  const duracao = () => app.$('#sistema').innerHTML.match(/Treinos longos detectados.*?· ([^<]*)</s)[1];
+  app.emitir('gpu-ciclo', { inicioMs, fimMs: inicioMs - 90 * 60000, processos: [] });
+  assert.equal(duracao(), '0 min');
+  app.emitir('gpu-ciclo', { inicioMs, fimMs: inicioMs + 90 * 60000, processos: [] });
+  assert.equal(duracao(), '1 h 30');
+});
+
 test('o preset escolhido vale mesmo sem ser o primeiro da lista', async () => {
   const app = await abrir({ agora: TERCA_10H, estado: { ultimo: { som: 'nenhum', preset: '50/10', ciclo: 2, cicloDia: '2026-12-29' } } });
   for (const pausa of [10, 20]) {
