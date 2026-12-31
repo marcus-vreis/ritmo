@@ -23,8 +23,9 @@ function elemento() {
 
 /** Abre o app em `agora` (ex.: '2026-12-29T10:00:00', hora local) com os arquivos dados.
     `estado` em texto ou em bytes vai como está para o estado.json; um Error faz a leitura e a cópia dele falharem.
-    `recusar(nome)` diz quais arquivos não podem ser gravados. */
-export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = () => false }) {
+    `recusar(nome)` diz quais arquivos não podem ser gravados. `copiaExistente` é o nome que o Rust
+    devolve quando já há uma cópia igual do estado.json. */
+export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = () => false, copiaExistente = null }) {
   let relogio = new Date(agora).getTime(), tique;
   const arquivos = { 'config.json': config, 'estado.json': ehCru(estado) ? estado : JSON.stringify(estado) };
   const alarmes = {}, eventos = {}, alertas = [], els = new Map(), doc = elemento();
@@ -49,6 +50,7 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
     preservar_estado({ quando }) {
       const nome = `estado-corrompido-${quando}.json`;
       if (arquivos['estado.json'] instanceof Error) throw arquivos['estado.json'];
+      if (copiaExistente) return copiaExistente;
       if (recusar(nome)) throw new Error('disco cheio');
       arquivos[nome] = arquivos['estado.json'];
       return nome;

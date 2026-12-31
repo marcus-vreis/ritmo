@@ -195,6 +195,13 @@ test('estado.json que não é UTF-8 é copiado em bytes antes de o app salvar po
   assert.equal(app.arquivos[copia], original);
 });
 
+test('o aviso aponta a cópia que o Rust escolheu quando já havia uma igual', async () => {
+  const copiaExistente = 'estado-corrompido-2026-12-20-080000-2.json';
+  const app = await abrir({ agora: TERCA_10H, estado: '{', copiaExistente });
+  assert.ok(app.$('#aviso').innerHTML.includes(`O original está em ${copiaExistente}:`));
+  assert.deepEqual(copias(app), []);
+});
+
 test('sem conseguir copiar o estado.json corrompido, o app não salva por cima dele', async () => {
   const original = '{ "tarefas": [';
   const app = await abrir({ agora: TERCA_10H, estado: original, recusar: nome => nome !== 'estado.json' && nome !== 'config.json' });

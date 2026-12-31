@@ -3,7 +3,7 @@ mod monitor;
 use std::{
     collections::HashMap,
     fs,
-    io::Write,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -76,21 +76,46 @@ fn preservar_estado(app: AppHandle, quando: String) -> Result<String, String> {
     copiar_estado(&pasta(&app)?, &quando)
 }
 
-/// Copia os bytes como estão: o arquivo pode nem ser texto. Nunca escreve sobre uma cópia que já existe.
+/// Copia os bytes como estão: o arquivo pode nem ser texto. Se já houver uma cópia igual, fica com ela;
+/// se o nome já for de outro conteúdo, numera ("-2", "-3"...). Nunca escreve sobre uma cópia que já existe.
 fn copiar_estado(dir: &Path, quando: &str) -> Result<String, String> {
-    let nome = format!("{PREFIXO_COPIA}{quando}.json");
+    let bytes = fs::read(dir.join("estado.json")).map_err(|e| e.to_string())?;
+    let mut nome = format!("{PREFIXO_COPIA}{quando}.json");
     if !permitido(&nome) {
         return Err(format!("arquivo não permitido: {nome}"));
     }
-    let bytes = fs::read(dir.join("estado.json")).map_err(|e| e.to_string())?;
-    let p = dir.join(&nome);
-    let mut f = fs::File::create_new(&p).map_err(|e| e.to_string())?;
+    if let Some(igual) = copia_igual(dir, &bytes) {
+        return Ok(igual);
+    }
+    let mut n = 1;
+    let mut f = loop {
+        match fs::File::create_new(dir.join(&nome)) {
+            Ok(f) => break f,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                n += 1;
+                nome = format!("{PREFIXO_COPIA}{quando}-{n}.json");
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
     if let Err(e) = f.write_all(&bytes) {
         drop(f);
-        let _ = fs::remove_file(&p); // cópia pela metade
+        let _ = fs::remove_file(dir.join(&nome)); // cópia pela metade
         return Err(e.to_string());
     }
     Ok(nome)
+}
+
+/// Nome de uma cópia já guardada com exatamente estes bytes. A que não der para ler conta como diferente.
+fn copia_igual(dir: &Path, bytes: &[u8]) -> Option<String> {
+    fs::read_dir(dir).ok()?.flatten().find_map(|item| {
+        let nome = item.file_name().into_string().ok()?;
+        let igual = nome.starts_with(PREFIXO_COPIA)
+            && permitido(&nome)
+            && item.metadata().is_ok_and(|m| m.len() == bytes.len() as u64)
+            && fs::read(item.path()).is_ok_and(|b| b == bytes);
+        igual.then_some(nome)
+    })
 }
 
 /// Escreve num temporário e renomeia, para não corromper o arquivo se o app fechar no meio.
@@ -344,6 +369,51 @@ mod testes {
             assert!(copiar_estado(&p.0, quando).is_err(), "{quando}");
         }
         assert_eq!(p.arquivos(), ["estado.json"]);
+    }
+
+    #[test]
+    fn abrir_de_novo_com_o_mesmo_estado_nao_acumula_copias() {
+        let p = Pasta::com_estado(NAO_UTF8);
+        let primeira = copiar_estado(&p.0, "2026-12-29-100000").unwrap();
+        for quando in ["2026-12-29-100000", "2026-12-29-110000", "2026-12-30-080000"] {
+            assert_eq!(copiar_estado(&p.0, quando), Ok(primeira.clone()));
+        }
+        assert_eq!(p.arquivos(), ["estado-corrompido-2026-12-29-100000.json", "estado.json"]);
+
+        // Outro erro no meio não faz o primeiro ser copiado de novo.
+        p.gravar(b"{");
+        copiar_estado(&p.0, "2026-12-31-080000").unwrap();
+        p.gravar(NAO_UTF8);
+        assert_eq!(copiar_estado(&p.0, "2027-01-01-080000"), Ok(primeira));
+        assert_eq!(p.arquivos().len(), 3);
+    }
+
+    #[test]
+    fn estados_diferentes_no_mesmo_segundo_ganham_nomes_diferentes() {
+        let p = Pasta::com_estado(b"");
+        // Mesmo tamanho, prefixo um do outro e vazio: nenhum pode passar por repetido.
+        let estados: [&[u8]; 5] = [b"{\"a\"", b"{\"b\"", b"{", b"", NAO_UTF8];
+        let mut copias = vec![];
+        for e in estados {
+            p.gravar(e);
+            copias.push(copiar_estado(&p.0, "2026-12-29-100000").unwrap());
+        }
+        assert_eq!(copias[0], "estado-corrompido-2026-12-29-100000.json");
+        assert_eq!(copias[1], "estado-corrompido-2026-12-29-100000-2.json");
+        for (copia, e) in copias.iter().zip(estados) {
+            assert!(permitido(copia), "{copia}");
+            assert_eq!(p.ler(copia), e, "{copia}");
+        }
+        assert_eq!(p.arquivos().len(), 6);
+    }
+
+    #[test]
+    fn so_uma_copia_do_app_conta_como_repetida() {
+        let p = Pasta::com_estado(b"{");
+        fs::write(p.0.join("outro.json"), b"{").unwrap();
+        fs::write(p.0.join("config.json"), b"{").unwrap();
+        fs::create_dir(p.0.join("estado-corrompido-1.json")).unwrap(); // ilegível como arquivo
+        assert_eq!(copiar_estado(&p.0, "2026-12-29-100000").unwrap(), "estado-corrompido-2026-12-29-100000.json");
     }
 
     #[test]
