@@ -46,3 +46,33 @@ async function pausas(app, n) {
   }
   return minutos;
 }
+
+const REVISAO = { ini: '21:30', fim: '21:45', titulo: 'Revisão do dia', ctx: 'vida', rotina: 'revisao' };
+const LEITURA = { ini: '22:00', fim: '22:20', titulo: 'Ler', ctx: 'vida', rotina: 'leitura' };
+
+test('concluir o roteiro antes da hora cancela o lembrete dele', async () => {
+  for (const fim of ['completo', 'minimo']) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO, LEITURA]) });
+    assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+    await app.clicar('data-act="abrirRotina" data-r="revisao"');
+    app.clicarModal(fim);
+    assert.equal(app.ver("dia(hoje()).habitos.revisao"), fim);
+    assert.equal(app.alarmes.ancora.titulo, 'Ler');
+  }
+});
+
+test('fechar o dia cancela o lembrete da rotina de fechamento', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO], { fechamento: { rotina: 'revisao' } }) });
+  assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+  app.irPara('fechamento');
+  app.enviar('#formTop');
+  assert.equal(app.ver("dia(hoje()).habitos.revisao"), 'minimo');
+  assert.equal(app.alarmes.ancora, undefined);
+});
+
+test('voltar ao config de exemplo refaz o lembrete', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO]) });
+  assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+  await app.clicar('data-act="configExemplo"');
+  assert.equal(app.alarmes.ancora.titulo, 'Preparar a reunião de amanhã');
+});

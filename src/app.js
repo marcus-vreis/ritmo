@@ -433,7 +433,7 @@ function renderFechamento() {
       if (ex) ex.top = true; else S.tarefas.push(novaTarefa(tx, S.ultimo.ctx || Object.keys(CONFIG.contextos)[0], amanha, true));
     });
     D.fechado = true; if (rotExame) D.habitos[rotExame] ??= 'minimo';
-    salvar(); renderFechamento(); toast('Dia fechado. Bom descanso.');
+    salvar(); agendarAncora(); renderFechamento(); toast('Dia fechado. Bom descanso.');
   };
 }
 
@@ -620,7 +620,7 @@ $('#modal').addEventListener('click', e => {
     let v = a;
     // Rotina com contador: completa só se bateu o alvo.
     R.passos.forEach((p, i) => { if (p.t === 'contador' && v === 'completo' && (D.campos[M.r][i] || 0) < p.alvo) v = 'minimo' });
-    D.habitos[M.r] = v; salvar(); return fecharModal();
+    D.habitos[M.r] = v; salvar(); agendarAncora(); return fecharModal();
   }
   renderModal();
 });
@@ -666,7 +666,7 @@ document.addEventListener('click', async e => {
     case 'lembretes': S.lembretes = !S.lembretes; agendarAncora(); break;
     case 'abrirPasta': ponte.abrirPasta(); return;
     case 'recarregar': await carregarConfig(); agendarAncora(); toast('Config recarregado.'); break;
-    case 'configExemplo': if (!confirm('Sobrescrever seu config.json pela rotina de exemplo?')) return; await ponte.salvar('config.json', await exemplo()); await carregarConfig(); break;
+    case 'configExemplo': if (!confirm('Sobrescrever seu config.json pela rotina de exemplo?')) return; await ponte.salvar('config.json', await exemplo()); await carregarConfig(); agendarAncora(); break;
     case 'exportar': {
       const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
       const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `ritmo-backup-${hoje()}.json`; l.click(); return;
