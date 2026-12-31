@@ -316,3 +316,41 @@ test('monitor mostra quanto do disco está ocupado e destaca o quase cheio', asy
   app.emitir('sistema', [amostra(16e9, { ponto: 'C:', livre: 5, total: 100 }), false]);
   assert.match(app.$('#sistema').innerHTML, /C:.*?width:95%;background:var\(--alerta\)/s);
 });
+
+test('o preset escolhido vale mesmo sem ser o primeiro da lista', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: { ultimo: { som: 'nenhum', preset: '50/10', ciclo: 2, cicloDia: '2026-12-29' } } });
+  for (const pausa of [10, 20]) {
+    app.irPara('foco');
+    assert.match(app.$('#foco').innerHTML, /data-v="50\/10" class="on"/);
+    app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+    app.enviar('#formFoco');
+    assert.equal(app.ver('S.timer.duracaoMs') / 60000, 50);
+    app.avancar(50);
+    app.enviar('#formReg');
+    assert.equal(app.ver('S.timer.duracaoMs') / 60000, pausa);
+    app.avancar(pausa);
+  }
+});
+
+test('lazer já gravado com chave numérica continua marcado', async () => {
+  const dias = { '2026-12-29': { habitos: {}, campos: {}, lazer: { 1: true }, checklist: {}, fechado: false } };
+  const app = await abrir({ agora: TERCA_10H, config: configCom([ALMOCO, LIVRE]), estado: { dias } });
+  assert.match(botaoLazer(app, 'Livre'), /aconteceu ✓$/);
+  assert.equal(lazerDaSemana(app), '1');
+  app.irPara('hoje');
+  await app.clicar(botaoLazer(app, 'Livre'));
+  assert.match(botaoLazer(app, 'Livre'), /aconteceu\?$/);
+  assert.equal(lazerDaSemana(app), '0');
+});
+
+test('eventos de lazer e blocos da semana nas mesmas posições não se confundem', async () => {
+  const semana = ['Um', 'Dois', 'Três', 'Quatro'].map((titulo, i) => ({ ...LIVRE, ini: `${16 + i}:00`, fim: `${17 + i}:00`, titulo }));
+  const eventos = ['Show', 'Jogo'].map((titulo, i) => ({ ...DENTISTA, ini: `1${2 + i}:00`, fim: `1${3 + i}:00`, titulo, ctx: 'lazer', lazer: true }));
+  const todos = [...semana, ...eventos].map(x => x.titulo);
+  for (const marcado of todos) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom(semana, { eventos }) });
+    await app.clicar(botaoLazer(app, marcado));
+    assert.deepEqual(todos.filter(t => /✓$/.test(botaoLazer(app, t))), [marcado]);
+    assert.equal(lazerDaSemana(app), '1');
+  }
+});
