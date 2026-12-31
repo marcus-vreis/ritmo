@@ -41,6 +41,13 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const dataLonga = k => dataDe(k).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' });
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('ativo'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('ativo'), 2200) }
 
+// Avisos fixos no topo da janela, um por arquivo com problema.
+const avisos = { config: '', estado: '' };
+function avisar(arquivo, html) {
+  avisos[arquivo] = html && `<div class="aviso">${html}</div>`;
+  $('#aviso').innerHTML = avisos.config + avisos.estado;
+}
+
 /* ---------------- config ---------------- */
 let CONFIG;
 const cor = ctx => CONFIG.contextos[ctx]?.cor || '#9ca3af';
@@ -65,8 +72,14 @@ function validarConfig(c) {
     if (!c.contextos[x.ctx]) erros.push(`eventos[${i}]: contexto "${x.ctx}" não existe`);
     if (x.rotina && !c.rotinas[x.rotina]) erros.push(`eventos[${i}]: rotina "${x.rotina}" não existe`);
   });
+  const fechar = c.fechamento?.rotina;
+  if (fechar && !c.rotinas[fechar]) erros.push(`fechamento: rotina "${fechar}" não existe`);
+  Object.entries(c.presets || {}).forEach(([nome, p]) => {
+    // A pausa longa é opcional.
+    if (!Array.isArray(p) || !(p[0] > 0 && p[1] >= 0 && (p[2] ?? 0) >= 0)) erros.push(`presets.${nome}: use [foco, pausa, pausa longa] em minutos`);
+  });
   if (erros.length) throw new Error(erros.slice(0, 4).join('; '));
-  c.presets ??= { '25/5': [25, 5, 15], '50/10': [50, 10, 20] };
+  if (!Object.keys(c.presets || {}).length) c.presets = { '25/5': [25, 5, 15], '50/10': [50, 10, 20] };
   c.habitos ??= [];
   c.checklistNoite ??= [];
   c.eventos ??= [];
@@ -78,22 +91,59 @@ async function carregarConfig() {
   let txt = await ponte.ler('config.json');
   if (!txt) { txt = await exemplo(); await ponte.salvar('config.json', txt) }
   txt = txt.replace(/^\uFEFF/, ''); // editores do Windows podem gravar UTF-8 com BOM, que o JSON.parse recusa
-  try { CONFIG = validarConfig(JSON.parse(txt)); $('#aviso').innerHTML = '' }
+  try { CONFIG = validarConfig(JSON.parse(txt)); avisar('config', '') }
   catch (e) {
     CONFIG = validarConfig(JSON.parse(await exemplo()));
-    $('#aviso').innerHTML = `<div class="aviso"><b>Seu config.json tem um erro</b>, usando o exemplo por enquanto: ${esc(e.message)}</div>`;
+    avisar('config', `<b>Seu config.json tem um erro</b>, usando o exemplo por enquanto: ${esc(e.message)}`);
   }
 }
 
 /* ---------------- estado ---------------- */
 let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
-async function carregarEstado() {
-  let e = null;
-  try { e = JSON.parse(await ponte.ler('estado.json') || 'null') } catch { }
-  S = Object.assign(PADRAO(), e || {});
+const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
+// Lê o texto de um estado.json ou de um backup; lança se não for um estado do ritmo.
+function interpretarEstado(txt) {
+  const e = JSON.parse(txt.replace(/^\uFEFF/, ''));
+  if (!ehObjeto(e)) throw new Error('não é um estado do ritmo');
+  for (const [campo, padrao] of Object.entries(PADRAO())) {
+    if (e[campo] === undefined) continue;
+    if (Array.isArray(padrao) && !Array.isArray(e[campo])) throw new Error(`"${campo}" não é uma lista`);
+    if (ehObjeto(padrao) && !ehObjeto(e[campo])) throw new Error(`"${campo}" não é um objeto`);
+  }
+  return e;
 }
-function salvar() { ponte.salvar('estado.json', JSON.stringify(S)).catch(err => toast('Erro ao salvar: ' + err)) }
+// O app sempre exporta estes três campos; sem eles, o JSON é de outra coisa.
+function interpretarBackup(txt) {
+  const e = interpretarEstado(txt);
+  if (!e.dias || !e.tarefas || !e.sessoes) throw new Error('não é um backup do ritmo');
+  return e;
+}
+let estadoTravado = false; // há um estado.json com problema e sem cópia: não salvar por cima
+async function carregarEstado() {
+  let txt = null, e = null;
+  try {
+    txt = await ponte.ler('estado.json');
+    if (txt !== null) e = interpretarEstado(txt);
+  } catch (erro) { await preservarEstado(txt, erro) }
+  S = Object.assign(PADRAO(), e);
+}
+// Guarda o conteúdo original em outro arquivo antes que o próximo salvar() o substitua.
+async function preservarEstado(txt, erro) {
+  const d = new Date(), copia = `estado-corrompido-${chaveDe(d)}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.json`;
+  try {
+    if (txt === null) throw erro; // nem deu para ler
+    await ponte.salvar(copia, txt);
+    avisar('estado', `<b>Seu estado.json tem um erro</b>, começando do zero por enquanto. O original está em ${copia}: ${esc(erro.message)}`);
+  } catch (falha) {
+    estadoTravado = true;
+    avisar('estado', `<b>Seu estado.json tem um erro</b> e não consegui copiar o original, então nada será salvo por enquanto: ${esc(falha.message ?? falha)}`);
+  }
+}
+function salvar() {
+  if (estadoTravado) return;
+  ponte.salvar('estado.json', JSON.stringify(S)).catch(err => toast('Erro ao salvar: ' + err));
+}
 function dia(k) { return S.dias[k] ??= { habitos: {}, campos: {}, lazer: {}, checklist: {}, fechado: false } }
 // Blocos da semana-tipo mais os eventos com data daquele dia, em ordem de horário.
 // `chave` identifica o bloco no estado (lazer marcado) e não muda quando entra ou sai um evento.
@@ -464,7 +514,7 @@ let hoverSpark = {}; // índice sob o mouse, por gráfico, para sobreviver às r
 function spark(id, valores, max, rotulo, fmtV) {
   const W = 600, H = 64, n = valores.length;
   if (n < 2) return `<div class="spark-caixa"><div class="r">${rotulo}</div><div class="vazio">Juntando amostras…</div></div>`;
-  const x = i => i / (n - 1) * W, y = v => H - 4 - (v / max) * (H - 8);
+  const x = i => i / (n - 1) * W, y = v => H - 4 - (max ? v / max : 0) * (H - 8); // max é 0 quando a leitura falha
   const pts = valores.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   const h = hoverSpark[id];
   const marca = h != null && h < n ? `<line class="cruz" x1="${x(h)}" x2="${x(h)}" y1="0" y2="${H}"/><circle class="marcador" cx="${x(h)}" cy="${y(valores[h])}" r="4"/>` : '';
@@ -518,8 +568,8 @@ function renderSistema() {
         ${tile('CPU', `${Math.round(A.cpu)}%`, '', A.cpu)}
         ${tile('RAM', `${GB(A.ramUsada)}`, `/ ${Math.round(A.ramTotal / 1024 ** 3)} GB`, A.ramUsada / A.ramTotal * 100, 92)}</div>
         ${spark('cpu', SIS.hist.map(h => h.cpu), 100, 'CPU, últimos 10 min', v => `${Math.round(v)}%`)}</div>
-      <div class="cartao"><h2>Discos</h2>${A.discos.map(d => `<div class="medida"><div class="topo">${esc(d.ponto)}<b>${GB(d.livre)} GB livres</b></div>
-        <div class="barra"><div style="width:${(1 - d.livre / d.total) * 100}%;background:${d.livre / d.total < 0.1 ? 'var(--alerta)' : 'var(--acento)'}"></div></div></div>`).join('')}</div>
+      <div class="cartao"><h2>Discos</h2>${A.discos.map(d => { const livre = d.total ? d.livre / d.total : 1; return `<div class="medida"><div class="topo">${esc(d.ponto)}<b>${GB(d.livre)} GB livres</b></div>
+        <div class="barra"><div style="width:${(1 - livre) * 100}%;background:${livre < 0.1 ? 'var(--alerta)' : 'var(--acento)'}"></div></div></div>` }).join('')}</div>
       <div class="cartao"><h2>Treinos longos detectados</h2>${ciclos || '<div class="vazio">Nenhum ainda. Aparecem aqui quando a GPU fica 10 min ou mais ocupada e depois para.</div>'}</div>
     </div></div>`;
 }
@@ -569,17 +619,22 @@ function renderAjustes() {
   };
   $('#impEstado').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
-    try { const d = JSON.parse(await f.text()); if (!confirm('Substituir todos os dados atuais pelo arquivo?')) return; S = Object.assign(PADRAO(), d); salvar(); toast('Dados importados.'); render() }
-    catch { alert('Arquivo inválido.') }
+    let d;
+    try { d = interpretarBackup(await f.text()) } catch { return alert('Arquivo inválido.') }
+    if (!confirm('Substituir todos os dados atuais pelo arquivo?')) return;
+    S = Object.assign(PADRAO(), d);
+    estadoTravado = false; avisar('estado', '');
+    salvar(); migrar(); agendarTimer(); agendarAncora(); toast('Dados importados.'); render();
   };
 }
 
 /* ================= ROTINAS GUIADAS ================= */
 let M = null; // { r, k, i, fimTs }
+const passosDe = r => CONFIG.rotinas[r].passos || []; // uma rotina pode ser só um hábito, sem roteiro
 function abrirRotina(r, k) { M = { r, k, i: 0, fimTs: null }; renderModal(); $('#fundoModal').classList.add('ativo') }
 function fecharModal() { M = null; $('#fundoModal').classList.remove('ativo'); render() }
 function renderModal() {
-  const R = CONFIG.rotinas[M.r], p = R.passos[M.i], D = dia(M.k), ult = M.i === R.passos.length - 1;
+  const R = CONFIG.rotinas[M.r], passos = passosDe(M.r), p = passos[M.i] || {}, D = dia(M.k), ult = M.i >= passos.length - 1;
   const campos = D.campos[M.r] ??= {};
   let c = '';
   if (p.t === 'texto') c = `${p.titulo ? `<h4>${esc(p.titulo)}</h4>` : ''}<div class="texto-passo">${esc(p.corpo)}</div>`;
@@ -591,7 +646,7 @@ function renderModal() {
   if (p.t === 'contador') { const n = campos[M.i] || 0; c = `<h4>${esc(p.rotulo)}: ${n} de ${p.alvo}</h4><div class="contas">${[...Array(p.alvo)].map((_, i) => `<span class="conta ${i < n ? 'on' : ''}"></span>`).join('')}</div><div class="linha"><button class="btn" data-m="mais">+1</button><button class="btn fantasma" data-m="menos">−1</button></div>` }
   if (p.t === 'copiar') c = `<h4>Pronto</h4><p class="muted">Copie e leve para onde precisar.</p><button class="btn" data-m="copiar">Copiar como texto</button>`;
   $('#modal').innerHTML = `<div class="topo-modal"><h3>${esc(R.nome)}</h3><button class="btn peq fantasma" data-m="fechar">✕</button></div>
-    <div class="passos">${R.passos.map((_, i) => `<span class="${i <= M.i ? 'on' : ''}"></span>`).join('')}</div>
+    <div class="passos">${passos.map((_, i) => `<span class="${i <= M.i ? 'on' : ''}"></span>`).join('')}</div>
     ${R.minimo ? `<p class="minimo-nota">Versão mínima: ${esc(R.minimo)}</p>` : ''}${c}
     <div class="rodape-modal">${M.i > 0 ? '<button class="btn fantasma" data-m="ant">‹ Voltar</button>' : ''}<span style="flex:1"></span>
       ${R.minimo ? '<button class="btn" data-m="minimo">Concluir no mínimo</button>' : ''}
@@ -600,7 +655,7 @@ function renderModal() {
 }
 function guardarCampo() {
   const el = $('#mCampo'); if (!el || !M) return;
-  const p = CONFIG.rotinas[M.r].passos[M.i], D = dia(M.k);
+  const p = passosDe(M.r)[M.i], D = dia(M.k);
   D.campos[M.r][M.i] = el.value;
   if (p.tarefaEmDias !== undefined && el.value.trim()) {
     const txt = (p.prefixoTarefa || '') + el.value.trim();
@@ -610,21 +665,21 @@ function guardarCampo() {
 }
 $('#modal').addEventListener('click', e => {
   const a = e.target.closest('[data-m]')?.dataset.m; if (!a || !M) return;
-  const R = CONFIG.rotinas[M.r], D = dia(M.k);
+  const passos = passosDe(M.r), D = dia(M.k);
   guardarCampo();
   if (a === 'fechar') return fecharModal();
   if (a === 'prox') { M.i++; M.fimTs = null }
   if (a === 'ant') { M.i--; M.fimTs = null }
-  if (a === 'timer') { M.fimTs = Date.now() + R.passos[M.i].min * 60000; sino('inicio') }
-  if (a === 'mais' || a === 'menos') { const cc = D.campos[M.r]; cc[M.i] = Math.max(0, Math.min(R.passos[M.i].alvo, (cc[M.i] || 0) + (a === 'mais' ? 1 : -1))); salvar() }
+  if (a === 'timer') { M.fimTs = Date.now() + passos[M.i].min * 60000; sino('inicio') }
+  if (a === 'mais' || a === 'menos') { const cc = D.campos[M.r]; cc[M.i] = Math.max(0, Math.min(passos[M.i].alvo, (cc[M.i] || 0) + (a === 'mais' ? 1 : -1))); salvar() }
   if (a === 'copiar') {
-    const txt = R.passos.map((p, i) => p.t === 'campo' ? `## ${p.rotulo}\n${D.campos[M.r][i] || ''}` : '').filter(Boolean).join('\n\n');
+    const txt = passos.map((p, i) => p.t === 'campo' ? `## ${p.rotulo}\n${D.campos[M.r][i] || ''}` : '').filter(Boolean).join('\n\n');
     navigator.clipboard.writeText(txt).then(() => toast('Copiado.'), () => prompt('Copie:', txt));
   }
   if (a === 'completo' || a === 'minimo') {
     let v = a;
     // Rotina com contador: completa só se bateu o alvo.
-    R.passos.forEach((p, i) => { if (p.t === 'contador' && v === 'completo' && (D.campos[M.r][i] || 0) < p.alvo) v = 'minimo' });
+    passos.forEach((p, i) => { if (p.t === 'contador' && v === 'completo' && (D.campos[M.r][i] || 0) < p.alvo) v = 'minimo' });
     D.habitos[M.r] = v; salvar(); agendarAncora(); return fecharModal();
   }
   renderModal();

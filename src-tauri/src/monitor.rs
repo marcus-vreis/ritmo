@@ -87,6 +87,12 @@ pub struct Ciclo {
     pub processos: Vec<String>,
 }
 
+impl Ciclo {
+    fn horas(&self) -> f64 {
+        self.fim_ms.saturating_sub(self.inicio_ms) as f64 / 3_600_000.0
+    }
+}
+
 /// Detector: a GPU conta como "em uso longo" depois de `MIN_OCUPADA` com uso ≥ `ALTO`,
 /// tolerando quedas curtas; o ciclo fecha depois de `MIN_OCIOSA` seguida com uso < `BAIXO`.
 pub struct Detector {
@@ -132,7 +138,7 @@ impl Detector {
             if self.ociosa_s >= Self::MIN_OCIOSA_S {
                 let ciclo = self.armado.then(|| Ciclo {
                     inicio_ms: self.inicio_ms.unwrap_or(agora_ms),
-                    fim_ms: agora_ms - (self.ociosa_s * 1000.0) as u64,
+                    fim_ms: agora_ms.saturating_sub((self.ociosa_s * 1000.0) as u64),
                     processos: std::mem::take(&mut self.processos),
                 });
                 *self = Self::new();
@@ -145,6 +151,11 @@ impl Detector {
 
 fn agora_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+/// Zero se o relógio do sistema voltou entre as duas leituras.
+fn segundos_entre(antes_ms: u64, depois_ms: u64) -> f64 {
+    depois_ms.saturating_sub(antes_ms) as f64 / 1000.0
 }
 
 fn ler_gpus(nvml: &Nvml, sys: &mut System) -> Vec<Gpu> {
@@ -206,7 +217,7 @@ pub fn iniciar(app: AppHandle) {
         loop {
             thread::sleep(INTERVALO);
             let ts = agora_ms();
-            let dt = (ts - ultimo) as f64 / 1000.0;
+            let dt = segundos_entre(ultimo, ts);
             ultimo = ts;
             sys.refresh_cpu_usage();
             sys.refresh_memory();
@@ -219,13 +230,12 @@ pub fn iniciar(app: AppHandle) {
             if let Some(g) = gpus.first() {
                 let nomes: Vec<String> = g.processos.iter().map(|p| p.nome.clone()).collect();
                 if let Some(c) = detector.passo(g.uso, dt, ts, &nomes) {
-                    let horas = (c.fim_ms - c.inicio_ms) as f64 / 3_600_000.0;
                     let quem = if c.processos.is_empty() { String::new() } else { format!(" ({})", c.processos.join(", ")) };
                     let _ = app
                         .notification()
                         .builder()
                         .title("A GPU parou")
-                        .body(format!("Ficou ocupada {:.1} h e está ociosa há 5 min{quem}. O treino acabou ou caiu?", horas))
+                        .body(format!("Ficou ocupada {:.1} h e está ociosa há 5 min{quem}. O treino acabou ou caiu?", c.horas()))
                         .show();
                     let _ = app.emit("gpu-ciclo", c);
                 }
@@ -311,5 +321,28 @@ mod testes {
         rodar(&mut d, 98, 1200, &mut t);
         assert!(rodar(&mut d, 30, 900, &mut t).is_none());
         assert!(d.armado());
+    }
+
+    #[test]
+    fn relogio_que_volta_conta_como_tempo_zero() {
+        assert_eq!(segundos_entre(1_000, 3_500), 2.5);
+        assert_eq!(segundos_entre(3_500, 1_000), 0.0);
+    }
+
+    #[test]
+    fn ciclo_que_termina_antes_de_comecar_dura_zero() {
+        let ciclo = |inicio_ms, fim_ms| Ciclo { inicio_ms, fim_ms, processos: vec![] };
+        assert_eq!(ciclo(0, 5_400_000).horas(), 1.5);
+        assert_eq!(ciclo(5_400_000, 0).horas(), 0.0);
+    }
+
+    #[test]
+    fn relogio_que_volta_para_perto_de_zero_nao_quebra_o_detector() {
+        let (mut d, mut t) = (Detector::new(), 10_000_000);
+        rodar(&mut d, 98, 1200, &mut t);
+        t = 0;
+        rodar(&mut d, 0, 298, &mut t);
+        let c = d.passo(0, 2.0, 1_000, &[]).expect("fecha o ciclo mesmo assim");
+        assert_eq!(c.fim_ms, 0);
     }
 }

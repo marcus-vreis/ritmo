@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { abrir, configCom } from './arnes.mjs';
+import { abrir, configCom, EXEMPLO } from './arnes.mjs';
 
 const TERCA_10H = '2026-12-29T10:00:00';
 const SEM_SOM = { ultimo: { som: 'nenhum' } };
@@ -150,4 +150,207 @@ test('preset retirado do config durante o bloco não trava o registro', async ()
   assert.equal(app.ver('S.sessoes.length'), 1);
   assert.equal(app.ver('S.timer.fase'), 'pausa');
   assert.equal(app.ver('S.timer.duracaoMs') / 60000, 8);
+});
+
+const tarefa = (texto, dia, extra = {}) => ({ id: texto, texto, ctx: 'vida', dia, feito: false, top: false, migracoes: 0, ...extra });
+const textos = app => app.ver('S.tarefas.map(t => t.texto)');
+const copias = app => Object.keys(app.arquivos).filter(n => n.startsWith('estado-corrompido-'));
+const anotar = (app, texto) => { app.$('#ntTexto').value = texto; app.enviar('#novaTarefa') };
+
+test('estado.json salvo com BOM mantém os dados', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: '\uFEFF' + JSON.stringify({ tarefas: [tarefa('antiga', '2026-12-29')] }) });
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(textos(app), ['antiga']);
+  assert.deepEqual(copias(app), []);
+});
+
+test('estado.json corrompido é copiado antes de o app salvar por cima, com aviso', async () => {
+  // cortado no meio, zerado, JSON de outra coisa e campo com o tipo errado
+  for (const original of ['\uFEFF{ "tarefas": [{ "texto": "ant', '', '\0\0\0\0', '[]', '{ "tarefas": "nenhuma" }']) {
+    const app = await abrir({ agora: TERCA_10H, estado: original });
+    assert.match(app.$('#aviso').innerHTML, /class="aviso"><b>Seu estado\.json tem um erro/);
+    const [copia, ...resto] = copias(app);
+    assert.deepEqual(resto, []);
+    assert.match(copia, /^estado-corrompido-[\d-]+\.json$/); // o formato que o lib.rs aceita
+    assert.ok(app.$('#aviso').innerHTML.includes(copia));
+    assert.equal(app.arquivos[copia], original);
+
+    anotar(app, 'nova');
+    assert.deepEqual(JSON.parse(app.arquivos['estado.json']).tarefas.map(t => t.texto), ['nova']);
+    assert.equal(app.arquivos[copia], original);
+  }
+});
+
+test('sem conseguir copiar o estado.json corrompido, o app não salva por cima dele', async () => {
+  const original = '{ "tarefas": [';
+  const app = await abrir({ agora: TERCA_10H, estado: original, recusar: nome => nome !== 'estado.json' && nome !== 'config.json' });
+  assert.match(app.$('#aviso').innerHTML, /nada será salvo/);
+  anotar(app, 'nova');
+  assert.equal(app.arquivos['estado.json'], original);
+});
+
+test('estado.json que não dá para ler não é sobrescrito', async () => {
+  const erro = new Error('stream did not contain valid UTF-8');
+  const app = await abrir({ agora: TERCA_10H, estado: erro });
+  assert.match(app.$('#aviso').innerHTML, /nada será salvo.*valid UTF-8/);
+  anotar(app, 'nova');
+  assert.equal(app.arquivos['estado.json'], erro);
+});
+
+test('recarregar o config não apaga o aviso do estado.json', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: '{', config: '{' });
+  assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro.*Seu estado\.json tem um erro/);
+  app.arquivos['config.json'] = configCom([ALMOCO]);
+  await app.clicar('data-act="recarregar"');
+  assert.doesNotMatch(app.$('#aviso').innerHTML, /config\.json/);
+  assert.match(app.$('#aviso').innerHTML, /Seu estado\.json tem um erro/);
+});
+
+const FOCO_ATE_10H25 = { fase: 'foco', tarefa: 'escrever', passo: 'abrir', ctx: 'vida', preset: '25/5', som: 'nenhum', iniTs: new Date(TERCA_10H).getTime(), fimTs: new Date(TERCA_10H).getTime() + 25 * 60000, duracaoMs: 25 * 60000, pausado: false };
+// Como sai do Exportar dados.
+const backup = (extra = {}) => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [], ...extra });
+
+test('importar dados refaz os lembretes e traz para hoje as tarefas atrasadas', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO, LEITURA]), estado: { timer: FOCO_ATE_10H25 } });
+  assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+  assert.equal(app.alarmes.timer.titulo, 'Bloco de foco concluído');
+  app.irPara('ajustes');
+  await app.escolherArquivo('#impEstado', JSON.stringify(backup({
+    tarefas: [tarefa('atrasada', '2026-12-27')],
+    dias: { '2026-12-29': { habitos: { revisao: 'completo' }, campos: {}, lazer: {}, checklist: {}, fechado: false } },
+  })));
+  assert.deepEqual(app.alertas, []);
+  assert.deepEqual(app.ver('S.tarefas.map(t => [t.dia, t.migracoes])'), [['2026-12-29', 1]]);
+  assert.equal(app.alarmes.ancora.titulo, 'Ler');
+  assert.equal(app.alarmes.timer, undefined);
+  assert.deepEqual(JSON.parse(app.arquivos['estado.json']), app.ver('S'));
+});
+
+test('importar dados com um bloco de foco em andamento agenda o fim dele', async () => {
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('ajustes');
+  await app.escolherArquivo('#impEstado', JSON.stringify(backup({ timer: FOCO_ATE_10H25 })));
+  assert.equal(app.alarmes.timer.quandoMs, FOCO_ATE_10H25.fimTs);
+});
+
+test('importar um arquivo que não é backup avisa e não mexe nos dados', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: backup({ tarefas: [tarefa('antiga', '2026-12-29')] }) });
+  app.irPara('ajustes');
+  const antes = app.ver('S'), salvo = app.arquivos['estado.json'];
+  const arquivos = ['{', 'null', '5', '[]', '{}', EXEMPLO, JSON.stringify(backup({ tarefas: {} })), JSON.stringify(backup({ dias: [] }))];
+  for (const [i, texto] of arquivos.entries()) {
+    await app.escolherArquivo('#impEstado', texto);
+    assert.deepEqual(app.alertas, Array(i + 1).fill('Arquivo inválido.'), texto);
+    assert.deepEqual(app.ver('S'), antes);
+    assert.equal(app.arquivos['estado.json'], salvo);
+  }
+});
+
+test('importar um backup volta a salvar quando o estado.json estava com problema', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: new Error('stream did not contain valid UTF-8') });
+  app.irPara('ajustes');
+  await app.escolherArquivo('#impEstado', JSON.stringify(backup({ tarefas: [tarefa('do backup', '2026-12-29')] })));
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(JSON.parse(app.arquivos['estado.json']).tarefas.map(t => t.texto), ['do backup']);
+});
+
+test('fechamento.rotina que não existe é apontada como erro do config', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: configCom([], { fechamento: { rotina: 'revisão' } }) });
+  assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro.*fechamento: rotina &quot;revisão&quot; não existe/);
+  app.irPara('fechamento');
+  assert.match(app.$('#fechamento').innerHTML, /Fechar o dia/);
+});
+
+test('rotina sem passos abre e pode ser concluída', async () => {
+  for (const passos of [[], undefined]) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([], { rotinas: { agua: { nome: 'Água', minimo: 'Um gole.', passos } } }) });
+    assert.equal(app.$('#aviso').innerHTML, '');
+    await app.clicar('data-act="abrirRotina" data-r="agua"');
+    assert.match(app.$('#modal').innerHTML, /Água.*Um gole\..*data-m="completo"/s);
+    assert.doesNotMatch(app.$('#modal').innerHTML, /data-m="prox"/);
+    app.clicarModal('completo');
+    assert.equal(app.ver('dia(hoje()).habitos.agua'), 'completo');
+  }
+});
+
+test('presets vazio usa as durações padrão', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: {} }) });
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(await pausas(app, 1), [5]);
+});
+
+test('preset sem foco ou sem pausa em minutos é apontado como erro do config', async () => {
+  for (const valor of [[], [25], [0, 5], ['x', 5], [25, 'x'], [25, 5, 'x'], null, 25]) {
+    const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: { '25/5': [25, 5, 15], curto: valor } }) });
+    assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro.*presets\.curto: use \[foco, pausa, pausa longa\] em minutos/, JSON.stringify(valor));
+    assert.deepEqual(await pausas(app, 1), [5]);
+  }
+});
+
+test('durações escritas como texto continuam aceitas', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: { '25/5': ['25', '5', '15'] } }) });
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(await pausas(app, 4), [5, 5, 5, 15]);
+});
+
+const amostra = (vramTotal, disco) => ({
+  ts: 0, gpuErro: null, cpu: 10, ramUsada: 8e9, ramTotal: 32e9, discos: [disco],
+  gpus: [{ nome: 'GPU', uso: 0, usoMemoria: 0, vramUsada: 0, vramTotal, temperatura: null, potenciaW: null, limiteW: null, clockSm: null, clockMemoria: null, ventoinha: null, processos: [], outrosProcessos: 0 }],
+});
+
+test('monitor desenha zero quando a VRAM ou o disco vêm com total 0', async () => {
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('sistema');
+  for (let i = 0; i < 2; i++) app.emitir('sistema', [amostra(0, { ponto: 'E:', livre: 0, total: 0 }), false]);
+  const html = app.$('#sistema').innerHTML;
+  assert.match(html, /data-spark="vram0"/);
+  assert.doesNotMatch(html, /NaN|Infinity/);
+  assert.match(html, /E:.*?width:0%;background:var\(--acento\)/s);
+});
+
+test('monitor mostra quanto do disco está ocupado e destaca o quase cheio', async () => {
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('sistema');
+  app.emitir('sistema', [amostra(16e9, { ponto: 'C:', livre: 25, total: 100 }), false]);
+  assert.match(app.$('#sistema').innerHTML, /C:.*?width:75%;background:var\(--acento\)/s);
+  app.emitir('sistema', [amostra(16e9, { ponto: 'C:', livre: 5, total: 100 }), false]);
+  assert.match(app.$('#sistema').innerHTML, /C:.*?width:95%;background:var\(--alerta\)/s);
+});
+
+test('o preset escolhido vale mesmo sem ser o primeiro da lista', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: { ultimo: { som: 'nenhum', preset: '50/10', ciclo: 2, cicloDia: '2026-12-29' } } });
+  for (const pausa of [10, 20]) {
+    app.irPara('foco');
+    assert.match(app.$('#foco').innerHTML, /data-v="50\/10" class="on"/);
+    app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+    app.enviar('#formFoco');
+    assert.equal(app.ver('S.timer.duracaoMs') / 60000, 50);
+    app.avancar(50);
+    app.enviar('#formReg');
+    assert.equal(app.ver('S.timer.duracaoMs') / 60000, pausa);
+    app.avancar(pausa);
+  }
+});
+
+test('lazer já gravado com chave numérica continua marcado', async () => {
+  const dias = { '2026-12-29': { habitos: {}, campos: {}, lazer: { 1: true }, checklist: {}, fechado: false } };
+  const app = await abrir({ agora: TERCA_10H, config: configCom([ALMOCO, LIVRE]), estado: { dias } });
+  assert.match(botaoLazer(app, 'Livre'), /aconteceu ✓$/);
+  assert.equal(lazerDaSemana(app), '1');
+  app.irPara('hoje');
+  await app.clicar(botaoLazer(app, 'Livre'));
+  assert.match(botaoLazer(app, 'Livre'), /aconteceu\?$/);
+  assert.equal(lazerDaSemana(app), '0');
+});
+
+test('eventos de lazer e blocos da semana nas mesmas posições não se confundem', async () => {
+  const semana = ['Um', 'Dois', 'Três', 'Quatro'].map((titulo, i) => ({ ...LIVRE, ini: `${16 + i}:00`, fim: `${17 + i}:00`, titulo }));
+  const eventos = ['Show', 'Jogo'].map((titulo, i) => ({ ...DENTISTA, ini: `1${2 + i}:00`, fim: `1${3 + i}:00`, titulo, ctx: 'lazer', lazer: true }));
+  const todos = [...semana, ...eventos].map(x => x.titulo);
+  for (const marcado of todos) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom(semana, { eventos }) });
+    await app.clicar(botaoLazer(app, marcado));
+    assert.deepEqual(todos.filter(t => /✓$/.test(botaoLazer(app, t))), [marcado]);
+    assert.equal(lazerDaSemana(app), '1');
+  }
 });
