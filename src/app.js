@@ -77,6 +77,7 @@ const exemplo = async () => (await fetch('config.exemplo.json')).text();
 async function carregarConfig() {
   let txt = await ponte.ler('config.json');
   if (!txt) { txt = await exemplo(); await ponte.salvar('config.json', txt) }
+  txt = txt.replace(/^\uFEFF/, ''); // editores do Windows podem gravar UTF-8 com BOM, que o JSON.parse recusa
   try { CONFIG = validarConfig(JSON.parse(txt)); $('#aviso').innerHTML = '' }
   catch (e) {
     CONFIG = validarConfig(JSON.parse(await exemplo()));
@@ -95,10 +96,11 @@ async function carregarEstado() {
 function salvar() { ponte.salvar('estado.json', JSON.stringify(S)).catch(err => toast('Erro ao salvar: ' + err)) }
 function dia(k) { return S.dias[k] ??= { habitos: {}, campos: {}, lazer: {}, checklist: {}, fechado: false } }
 // Blocos da semana-tipo mais os eventos com data daquele dia, em ordem de horário.
+// `chave` identifica o bloco no estado (lazer marcado) e não muda quando entra ou sai um evento.
 function blocosDe(k) {
-  const ev = CONFIG.eventos.filter(e => e.data === k);
-  const L = CONFIG.semana[dataDe(k).getDay()];
-  return ev.length ? [...L, ...ev].sort((a, b) => minDe(a.ini) - minDe(b.ini)) : L;
+  const ev = CONFIG.eventos.filter(e => e.data === k).map(e => ({ ...e, chave: `${e.ini} ${e.titulo}` }));
+  const L = CONFIG.semana[dataDe(k).getDay()].map((x, i) => ({ ...x, chave: i }));
+  return [...L, ...ev].sort((a, b) => minDe(a.ini) - minDe(b.ini));
 }
 function blocoAtual() {
   const L = blocosDe(hoje()), n = agoraMin();
@@ -150,7 +152,7 @@ function renderHoje() {
     }
   }
 
-  const blocos = blocosDe(k).map((x, i) => {
+  const blocos = blocosDe(k).map(x => {
     const passado = ehHoje && minDe(x.fim) <= n, agora = ehHoje && minDe(x.ini) <= n && n < minDe(x.fim);
     let acoes = '';
     if (x.rotina) {
@@ -158,7 +160,7 @@ function renderHoje() {
       acoes = `<button class="btn peq fantasma" data-act="abrirRotina" data-r="${x.rotina}">Abrir</button>
         <span class="marca-hab"><button class="${st === 'completo' ? 'on-completo' : ''}" data-act="habito" data-r="${x.rotina}" data-v="completo" title="Feito">✓</button><button class="${st === 'minimo' ? 'on-minimo' : ''}" data-act="habito" data-r="${x.rotina}" data-v="minimo" title="Mínimo: ${esc(CONFIG.rotinas[x.rotina].minimo || '')}">½</button></span>`;
     } else if (x.foco) acoes = `<button class="btn peq fantasma" data-act="focarCtx" data-ctx="${x.ctx}">Focar</button>`;
-    else if (x.lazer) acoes = `<button class="btn peq ${D.lazer[i] ? '' : 'fantasma'}" data-act="lazer" data-i="${i}">${D.lazer[i] ? 'aconteceu ✓' : 'aconteceu?'}</button>`;
+    else if (x.lazer) acoes = `<button class="btn peq ${D.lazer[x.chave] ? '' : 'fantasma'}" data-act="lazer" data-i="${esc(x.chave)}">${D.lazer[x.chave] ? 'aconteceu ✓' : 'aconteceu?'}</button>`;
     return `<div class="bloco ${passado ? 'passado' : ''} ${agora ? 'agora-b' : ''}">
       <span class="hora">${x.ini} – ${x.fim}</span>
       <span class="trilho"><span class="ponto" style="background:${cor(x.ctx)}"></span></span>
@@ -252,16 +254,21 @@ function agendarTimer() {
       T.fase === 'foco' ? `Registre o que saiu de: ${T.tarefa}` : 'Hora de voltar.');
   else ponte.cancelar('timer');
 }
+// O preset lembrado pode não existir mais no config.
+const presetValido = p => CONFIG.presets[p] ? p : Object.keys(CONFIG.presets)[0];
 function iniciarFoco(dados) {
   const ms = CONFIG.presets[dados.preset][0] * 60000;
-  S.timer = { ...dados, fase: 'foco', iniTs: Date.now(), fimTs: Date.now() + ms, duracaoMs: ms, pausado: false, ciclo: S.timer?.ciclo || 0 };
+  // A contagem até a pausa longa fica em S.ultimo: S.timer deixa de existir quando a pausa acaba.
+  const ciclo = S.ultimo.cicloDia === hoje() ? S.ultimo.ciclo : 0;
+  S.timer = { ...dados, fase: 'foco', iniTs: Date.now(), fimTs: Date.now() + ms, duracaoMs: ms, pausado: false, ciclo };
   S.ultimo = { ...S.ultimo, ...dados }; salvar();
   sino('inicio'); iniciarSom(dados.som); agendarTimer(); render();
 }
 function iniciarPausa() {
-  const T = S.timer, [, curta, longa] = CONFIG.presets[T.preset];
+  const T = S.timer, [, curta, longa] = CONFIG.presets[presetValido(T.preset)];
   T.ciclo = (T.ciclo || 0) + 1;
-  const ms = (T.ciclo % 4 === 0 ? longa : curta) * 60000;
+  Object.assign(S.ultimo, { ciclo: T.ciclo, cicloDia: hoje() });
+  const ms = (T.ciclo % 4 === 0 ? longa ?? curta : curta) * 60000;
   Object.assign(T, { fase: 'pausa', fimTs: Date.now() + ms, duracaoMs: ms, pausado: false });
   salvar(); agendarTimer(); render();
 }
@@ -296,6 +303,7 @@ let formFoco = null; // escolhas do formulário antes de começar
 function renderFoco() {
   const T = S.timer, U = S.ultimo || {};
   formFoco ??= { preset: U.preset || '25/5', som: U.som || 'marrom' };
+  formFoco.preset = presetValido(formFoco.preset);
   const tarefasHoje = S.tarefas.filter(t => t.dia === hoje() && !t.feito && !t.descartada);
   const sess = S.sessoes.filter(s => s.dia === hoje());
   const minHoje = sess.reduce((a, s) => a + s.minutos, 0);
@@ -379,7 +387,7 @@ function renderSemana() {
   const horas = {};
   for (const s of S.sessoes) if (s.dia >= seg && s.dia <= dias7[6]) horas[s.ctx] = (horas[s.ctx] || 0) + s.minutos / 60;
   let lazerFeito = 0, lazerPlan = 0;
-  dias7.forEach(k => blocosDe(k).forEach((x, i) => { if (x.lazer) { lazerPlan++; if (S.dias[k]?.lazer[i]) lazerFeito++ } }));
+  dias7.forEach(k => blocosDe(k).forEach(x => { if (x.lazer) { lazerPlan++; if (S.dias[k]?.lazer[x.chave]) lazerFeito++ } }));
   const medida = (ctx, rotulo, v, meta, fmt) => `<div class="medida"><div class="topo"><span class="ponto" style="background:${cor(ctx)}"></span>${rotulo}<b>${fmt}</b></div>
     <div class="barra"><div style="width:${meta ? Math.min(100, v / meta * 100) : 0}%;background:${cor(ctx)}"></div></div></div>`;
   const metas = Object.entries(CONFIG.contextos).filter(([, c]) => c.metaHoras)
@@ -430,7 +438,7 @@ function renderFechamento() {
       if (ex) ex.top = true; else S.tarefas.push(novaTarefa(tx, S.ultimo.ctx || Object.keys(CONFIG.contextos)[0], amanha, true));
     });
     D.fechado = true; if (rotExame) D.habitos[rotExame] ??= 'minimo';
-    salvar(); renderFechamento(); toast('Dia fechado. Bom descanso.');
+    salvar(); agendarAncora(); renderFechamento(); toast('Dia fechado. Bom descanso.');
   };
 }
 
@@ -617,7 +625,7 @@ $('#modal').addEventListener('click', e => {
     let v = a;
     // Rotina com contador: completa só se bateu o alvo.
     R.passos.forEach((p, i) => { if (p.t === 'contador' && v === 'completo' && (D.campos[M.r][i] || 0) < p.alvo) v = 'minimo' });
-    D.habitos[M.r] = v; salvar(); return fecharModal();
+    D.habitos[M.r] = v; salvar(); agendarAncora(); return fecharModal();
   }
   renderModal();
 });
@@ -663,7 +671,7 @@ document.addEventListener('click', async e => {
     case 'lembretes': S.lembretes = !S.lembretes; agendarAncora(); break;
     case 'abrirPasta': ponte.abrirPasta(); return;
     case 'recarregar': await carregarConfig(); agendarAncora(); toast('Config recarregado.'); break;
-    case 'configExemplo': if (!confirm('Sobrescrever seu config.json pela rotina de exemplo?')) return; await ponte.salvar('config.json', await exemplo()); await carregarConfig(); break;
+    case 'configExemplo': if (!confirm('Sobrescrever seu config.json pela rotina de exemplo?')) return; await ponte.salvar('config.json', await exemplo()); await carregarConfig(); agendarAncora(); break;
     case 'exportar': {
       const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
       const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `ritmo-backup-${hoje()}.json`; l.click(); return;

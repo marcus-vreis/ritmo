@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { abrir, configCom } from './arnes.mjs';
+
+const TERCA_10H = '2026-12-29T10:00:00';
+const SEM_SOM = { ultimo: { som: 'nenhum' } };
+
+test('o config de exemplo abre e mostra o bloco atual e o seguinte', async () => {
+  const app = await abrir({ agora: TERCA_10H });
+  assert.equal(app.$('#aviso').innerHTML, '');
+  const { atual, prox } = app.ver('blocoAtual()');
+  assert.equal(atual.titulo, 'Trabalho profundo');
+  assert.equal(prox.titulo, 'Almoço');
+});
+
+test('a cada 4 blocos de foco a pausa é a longa', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM });
+  assert.deepEqual(await pausas(app, 5), [5, 5, 5, 15, 5]);
+});
+
+test('a contagem até a pausa longa recomeça no dia seguinte', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM });
+  assert.deepEqual(await pausas(app, 3), [5, 5, 5]);
+  app.avancar(24 * 60);
+  assert.deepEqual(await pausas(app, 1), [5]);
+});
+
+test('preset sem pausa longa usa a curta no quarto bloco', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: { '25/5': [25, 5] } }) });
+  assert.deepEqual(await pausas(app, 4), [5, 5, 5, 5]);
+});
+
+/** Faz `n` blocos de foco completos, com registro e pausa, e devolve os minutos de cada pausa. */
+async function pausas(app, n) {
+  const minutos = [];
+  for (let i = 0; i < n; i++) {
+    app.irPara('foco');
+    app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+    app.enviar('#formFoco');
+    app.avancar(25);
+    assert.equal(app.ver('S.timer.fase'), 'registro');
+    app.enviar('#formReg');
+    minutos.push(app.ver('S.timer.duracaoMs') / 60000);
+    app.avancar(minutos.at(-1));
+    assert.equal(app.ver('S.timer'), null);
+  }
+  return minutos;
+}
+
+const REVISAO = { ini: '21:30', fim: '21:45', titulo: 'Revisão do dia', ctx: 'vida', rotina: 'revisao' };
+const LEITURA = { ini: '22:00', fim: '22:20', titulo: 'Ler', ctx: 'vida', rotina: 'leitura' };
+
+test('concluir o roteiro antes da hora cancela o lembrete dele', async () => {
+  for (const fim of ['completo', 'minimo']) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO, LEITURA]) });
+    assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+    await app.clicar('data-act="abrirRotina" data-r="revisao"');
+    app.clicarModal(fim);
+    assert.equal(app.ver("dia(hoje()).habitos.revisao"), fim);
+    assert.equal(app.alarmes.ancora.titulo, 'Ler');
+  }
+});
+
+test('fechar o dia cancela o lembrete da rotina de fechamento', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO], { fechamento: { rotina: 'revisao' } }) });
+  assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+  app.irPara('fechamento');
+  app.enviar('#formTop');
+  assert.equal(app.ver("dia(hoje()).habitos.revisao"), 'minimo');
+  assert.equal(app.alarmes.ancora, undefined);
+});
+
+test('voltar ao config de exemplo refaz o lembrete', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO]) });
+  assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+  await app.clicar('data-act="configExemplo"');
+  assert.equal(app.alarmes.ancora.titulo, 'Preparar a reunião de amanhã');
+});
+
+const LIVRE = { ini: '19:00', fim: '21:00', titulo: 'Livre', ctx: 'lazer', lazer: true };
+const ALMOCO = { ini: '12:00', fim: '13:00', titulo: 'Almoço', ctx: 'vida' };
+const DENTISTA = { data: '2026-12-29', ini: '15:00', fim: '16:00', titulo: 'Dentista', ctx: 'vida' };
+const botaoLazer = (app, titulo) => app.$('#hoje').innerHTML.split('<div class="bloco ').find(b => b.includes(`>${titulo}<`)).match(/<button[^>]*data-act="lazer"[^>]*>[^<]*/)[0];
+const lazerDaSemana = app => { app.irPara('semana'); return app.$('#semana').innerHTML.match(/Lazer que aconteceu<b>(\d+) \/ 3/)[1] };
+
+test('o lazer marcado continua no mesmo bloco quando entra um evento no dia', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: configCom([ALMOCO, LIVRE]) });
+  await app.clicar(botaoLazer(app, 'Livre'));
+  assert.match(botaoLazer(app, 'Livre'), /aconteceu ✓$/);
+  assert.equal(lazerDaSemana(app), '1');
+
+  app.arquivos['config.json'] = configCom([ALMOCO, LIVRE], { eventos: [DENTISTA] });
+  await app.clicar('data-act="recarregar"');
+  app.irPara('hoje');
+  assert.match(botaoLazer(app, 'Livre'), /aconteceu ✓$/);
+  assert.equal(lazerDaSemana(app), '1');
+});
+
+test('um evento de lazer é marcado sem mexer no bloco de lazer da semana', async () => {
+  const show = { ...DENTISTA, titulo: 'Show "ao vivo"', ctx: 'lazer', lazer: true };
+  const app = await abrir({ agora: TERCA_10H, config: configCom([ALMOCO, LIVRE], { eventos: [show] }) });
+  await app.clicar(botaoLazer(app, 'Show &quot;ao vivo&quot;'));
+  assert.match(botaoLazer(app, 'Show &quot;ao vivo&quot;'), /aconteceu ✓$/);
+  assert.match(botaoLazer(app, 'Livre'), /aconteceu\?$/);
+  assert.equal(lazerDaSemana(app), '1');
+  app.irPara('hoje');
+  await app.clicar(botaoLazer(app, 'Livre'));
+  assert.equal(lazerDaSemana(app), '2');
+});
+
+test('blocos fora de ordem no config são tratados em ordem de horário', async () => {
+  const cedo = { ini: '07:00', fim: '07:10', titulo: 'Começar o dia', ctx: 'vida' };
+  const app = await abrir({ agora: TERCA_10H, config: configCom([LEITURA, LIVRE, REVISAO, ALMOCO, cedo]) });
+  assert.deepEqual(app.ver('blocosDe(hoje()).map(x => x.ini)'), ['07:00', '12:00', '19:00', '21:30', '22:00']);
+  assert.equal(app.ver('blocoAtual().prox.titulo'), 'Almoço');
+  assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+});
+
+test('config.json salvo com BOM (Bloco de Notas, PowerShell) é lido normalmente', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: '\uFEFF' + configCom([ALMOCO]) });
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(app.ver('blocosDe(hoje()).map(x => x.titulo)'), ['Almoço']);
+});
+
+test('config.json malformado continua avisando e usando o exemplo', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: '{ "semana": ' });
+  assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro/);
+  assert.equal(app.ver('blocoAtual().atual.titulo'), 'Trabalho profundo');
+  assert.equal(app.arquivos['config.json'], '{ "semana": ');
+});
+
+test('sem o preset 25/5 no config, o foco começa com o primeiro que existir', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: { '40/8': [40, 8, 20] } }) });
+  app.irPara('foco');
+  assert.match(app.$('#foco').innerHTML, /data-v="40\/8" class="on"/);
+  app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+  app.enviar('#formFoco');
+  assert.equal(app.ver('S.timer.duracaoMs') / 60000, 40);
+});
+
+test('preset retirado do config durante o bloco não trava o registro', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM });
+  app.irPara('foco');
+  app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+  app.enviar('#formFoco');
+  app.arquivos['config.json'] = configCom([], { presets: { '40/8': [40, 8, 20] } });
+  await app.clicar('data-act="recarregar"');
+  app.avancar(25);
+  app.enviar('#formReg');
+  assert.equal(app.ver('S.sessoes.length'), 1);
+  assert.equal(app.ver('S.timer.fase'), 'pausa');
+  assert.equal(app.ver('S.timer.duracaoMs') / 60000, 8);
+});
