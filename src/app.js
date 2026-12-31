@@ -336,6 +336,8 @@ function iniciarSom(som) {
   }
 }
 function pararSom() { pararRuido(); $('#yt').innerHTML = ''; $('#yt').classList.remove('ativo') }
+// Para também o sino, que já tem as notas marcadas. O próximo som abre outro AudioContext.
+function silenciar() { pararSom(); AC?.close(); AC = null }
 
 function restante() { const T = S.timer; return !T ? 0 : T.pausado ? T.restante : T.fimTs - Date.now() }
 function agendarTimer() {
@@ -664,6 +666,7 @@ function renderAjustes() {
     let d;
     try { d = interpretarBackup(await f.text()) } catch (err) { return alert('Arquivo inválido: ' + err.message) }
     if (!confirm('Substituir todos os dados atuais pelo arquivo?')) return;
+    silenciar(); // o som era do bloco que está sendo substituído
     S = Object.assign(PADRAO(), d);
     estadoTravado = false; avisar('estado', '');
     salvar(); migrar(); agendarTimer(); agendarAncora(); toast('Dados importados.'); render();

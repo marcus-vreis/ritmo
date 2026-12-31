@@ -21,6 +21,27 @@ function elemento() {
   };
 }
 
+/** AudioContext de mentira: `tocando` guarda as fontes que começaram e ainda não pararam. */
+function audioFalso(tocando) {
+  const param = () => ({ value: 0, setValueAtTime() { }, exponentialRampToValueAtTime() { } });
+  return class {
+    state = 'running'; sampleRate = 10; currentTime = 0; destination = {}; fontes = new Set();
+    no(extra) { return { connect: destino => destino, gain: param(), frequency: param(), ...extra } }
+    fonte(tipo) {
+      return this.no({
+        start: () => { tocando.add(tipo); this.fontes.add(tipo) },
+        stop(quando) { if (quando === undefined) tocando.delete(tipo) }, // com hora marcada, ainda está tocando
+      });
+    }
+    createGain() { return this.no() }
+    createBiquadFilter() { return this.no() }
+    createOscillator() { return this.fonte('sino') }
+    createBufferSource() { return this.fonte('ruido') }
+    createBuffer(_, n) { const d = new Float32Array(n); return { getChannelData: () => d } }
+    async close() { for (const f of this.fontes) tocando.delete(f) }
+  };
+}
+
 /** Abre o app em `agora` (ex.: '2026-12-29T10:00:00', hora local) com os arquivos dados.
     `estado` em texto ou em bytes vai como está para o estado.json; um Error faz a leitura e a cópia dele falharem.
     `recusar(nome)` diz quais arquivos não podem ser gravados. `copiaExistente` é o nome que o Rust
@@ -28,7 +49,7 @@ function elemento() {
 export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = () => false, copiaExistente = null }) {
   let relogio = new Date(agora).getTime(), tique;
   const arquivos = { 'config.json': config, 'estado.json': ehCru(estado) ? estado : JSON.stringify(estado) };
-  const alarmes = {}, eventos = {}, alertas = [], els = new Map(), doc = elemento();
+  const alarmes = {}, eventos = {}, alertas = [], tocando = new Set(), els = new Map(), doc = elemento();
 
   // Um id só existe se estiver no index.html ou em algo já renderizado.
   const existe = id => [HTML, ...[...els.values()].map(e => e.innerHTML)].some(h => h.includes(`id="${id}"`));
@@ -65,6 +86,7 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
   }
   const ctx = vm.createContext({
     document: doc, Date: DataFalsa, console: { warn() { } }, confirm: () => true, alert(msg) { alertas.push(msg) },
+    AudioContext: audioFalso(tocando),
     fetch: async () => ({ text: async () => EXEMPLO }),
     setTimeout: () => 0, clearTimeout() { }, setInterval: fn => { tique = fn },
     __TAURI__: {
@@ -80,7 +102,9 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
   const $ = sel => doc.querySelector(sel);
   const clicarEm = (alvo, ouvintes) => { for (const fn of ouvintes) fn({ target: alvo, preventDefault() { } }) };
   return {
-    $, arquivos, alarmes, alertas,
+    $, arquivos, alarmes, alertas, tocando,
+    /** O que a pessoa responde nas perguntas de confirmação. */
+    responder(sim) { ctx.confirm = () => sim },
     /** Avalia uma expressão dentro do app e devolve uma cópia simples do valor. */
     ver(expr) { const v = vm.runInContext(expr, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) },
     irPara: aba => vm.runInContext(`irPara(${JSON.stringify(aba)})`, ctx),

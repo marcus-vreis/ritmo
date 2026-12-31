@@ -284,6 +284,36 @@ test('importar um arquivo que não é backup avisa e não mexe nos dados', async
   }
 });
 
+test('importar dados para o som que estiver tocando', async () => {
+  for (const som of ['marrom', 'chuva', 'youtube']) {
+    const app = await abrir({ agora: TERCA_10H, estado: { ultimo: { som }, youtube: ['aaaaaaaaaaa'] } });
+    app.irPara('foco');
+    app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+    app.enviar('#formFoco');
+    const tocando = () => [...app.tocando, ...(app.$('#yt').innerHTML ? ['youtube'] : [])];
+    const antes = ['sino', som === 'youtube' ? 'youtube' : 'ruido'];
+    assert.deepEqual(tocando(), antes);
+
+    // Arquivo recusado ou importação cancelada: o bloco segue, com o som.
+    app.irPara('ajustes');
+    await app.escolherArquivo('#impEstado', '{}');
+    app.responder(false);
+    await app.escolherArquivo('#impEstado', JSON.stringify(backup()));
+    assert.deepEqual(tocando(), antes);
+
+    app.responder(true);
+    await app.escolherArquivo('#impEstado', JSON.stringify(backup()));
+    assert.deepEqual(tocando(), []);
+    assert.equal(app.ver('S.timer'), null);
+
+    // O próximo bloco volta a tocar.
+    app.irPara('foco');
+    app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+    app.enviar('#formFoco');
+    assert.ok(tocando().includes('sino'));
+  }
+});
+
 const DIA = { habitos: {}, campos: {}, lazer: {}, checklist: {}, fechado: false };
 const diaCom = extra => ({ dias: { '2026-12-29': { ...DIA, ...extra } } });
 const SESSAO = { dia: '2026-12-29', ini: 0, minutos: 25, ctx: 'vida', tarefa: 'escrever', passo: 'abrir', resultado: 'ok' };
