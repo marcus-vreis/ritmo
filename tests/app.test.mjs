@@ -292,3 +292,27 @@ test('durações escritas como texto continuam aceitas', async () => {
   assert.equal(app.$('#aviso').innerHTML, '');
   assert.deepEqual(await pausas(app, 4), [5, 5, 5, 15]);
 });
+
+const amostra = (vramTotal, disco) => ({
+  ts: 0, gpuErro: null, cpu: 10, ramUsada: 8e9, ramTotal: 32e9, discos: [disco],
+  gpus: [{ nome: 'GPU', uso: 0, usoMemoria: 0, vramUsada: 0, vramTotal, temperatura: null, potenciaW: null, limiteW: null, clockSm: null, clockMemoria: null, ventoinha: null, processos: [], outrosProcessos: 0 }],
+});
+
+test('monitor desenha zero quando a VRAM ou o disco vêm com total 0', async () => {
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('sistema');
+  for (let i = 0; i < 2; i++) app.emitir('sistema', [amostra(0, { ponto: 'E:', livre: 0, total: 0 }), false]);
+  const html = app.$('#sistema').innerHTML;
+  assert.match(html, /data-spark="vram0"/);
+  assert.doesNotMatch(html, /NaN|Infinity/);
+  assert.match(html, /E:.*?width:0%;background:var\(--acento\)/s);
+});
+
+test('monitor mostra quanto do disco está ocupado e destaca o quase cheio', async () => {
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('sistema');
+  app.emitir('sistema', [amostra(16e9, { ponto: 'C:', livre: 25, total: 100 }), false]);
+  assert.match(app.$('#sistema').innerHTML, /C:.*?width:75%;background:var\(--acento\)/s);
+  app.emitir('sistema', [amostra(16e9, { ponto: 'C:', livre: 5, total: 100 }), false]);
+  assert.match(app.$('#sistema').innerHTML, /C:.*?width:95%;background:var\(--alerta\)/s);
+});

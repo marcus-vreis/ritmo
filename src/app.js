@@ -514,7 +514,7 @@ let hoverSpark = {}; // índice sob o mouse, por gráfico, para sobreviver às r
 function spark(id, valores, max, rotulo, fmtV) {
   const W = 600, H = 64, n = valores.length;
   if (n < 2) return `<div class="spark-caixa"><div class="r">${rotulo}</div><div class="vazio">Juntando amostras…</div></div>`;
-  const x = i => i / (n - 1) * W, y = v => H - 4 - (v / max) * (H - 8);
+  const x = i => i / (n - 1) * W, y = v => H - 4 - (max ? v / max : 0) * (H - 8); // max é 0 quando a leitura falha
   const pts = valores.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   const h = hoverSpark[id];
   const marca = h != null && h < n ? `<line class="cruz" x1="${x(h)}" x2="${x(h)}" y1="0" y2="${H}"/><circle class="marcador" cx="${x(h)}" cy="${y(valores[h])}" r="4"/>` : '';
@@ -568,8 +568,8 @@ function renderSistema() {
         ${tile('CPU', `${Math.round(A.cpu)}%`, '', A.cpu)}
         ${tile('RAM', `${GB(A.ramUsada)}`, `/ ${Math.round(A.ramTotal / 1024 ** 3)} GB`, A.ramUsada / A.ramTotal * 100, 92)}</div>
         ${spark('cpu', SIS.hist.map(h => h.cpu), 100, 'CPU, últimos 10 min', v => `${Math.round(v)}%`)}</div>
-      <div class="cartao"><h2>Discos</h2>${A.discos.map(d => `<div class="medida"><div class="topo">${esc(d.ponto)}<b>${GB(d.livre)} GB livres</b></div>
-        <div class="barra"><div style="width:${(1 - d.livre / d.total) * 100}%;background:${d.livre / d.total < 0.1 ? 'var(--alerta)' : 'var(--acento)'}"></div></div></div>`).join('')}</div>
+      <div class="cartao"><h2>Discos</h2>${A.discos.map(d => { const livre = d.total ? d.livre / d.total : 1; return `<div class="medida"><div class="topo">${esc(d.ponto)}<b>${GB(d.livre)} GB livres</b></div>
+        <div class="barra"><div style="width:${(1 - livre) * 100}%;background:${livre < 0.1 ? 'var(--alerta)' : 'var(--acento)'}"></div></div></div>` }).join('')}</div>
       <div class="cartao"><h2>Treinos longos detectados</h2>${ciclos || '<div class="vazio">Nenhum ainda. Aparecem aqui quando a GPU fica 10 min ou mais ocupada e depois para.</div>'}</div>
     </div></div>`;
 }
