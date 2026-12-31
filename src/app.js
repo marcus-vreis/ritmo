@@ -254,14 +254,17 @@ function agendarTimer() {
 }
 function iniciarFoco(dados) {
   const ms = CONFIG.presets[dados.preset][0] * 60000;
-  S.timer = { ...dados, fase: 'foco', iniTs: Date.now(), fimTs: Date.now() + ms, duracaoMs: ms, pausado: false, ciclo: S.timer?.ciclo || 0 };
+  // A contagem até a pausa longa fica em S.ultimo: S.timer deixa de existir quando a pausa acaba.
+  const ciclo = S.ultimo.cicloDia === hoje() ? S.ultimo.ciclo : 0;
+  S.timer = { ...dados, fase: 'foco', iniTs: Date.now(), fimTs: Date.now() + ms, duracaoMs: ms, pausado: false, ciclo };
   S.ultimo = { ...S.ultimo, ...dados }; salvar();
   sino('inicio'); iniciarSom(dados.som); agendarTimer(); render();
 }
 function iniciarPausa() {
   const T = S.timer, [, curta, longa] = CONFIG.presets[T.preset];
   T.ciclo = (T.ciclo || 0) + 1;
-  const ms = (T.ciclo % 4 === 0 ? longa : curta) * 60000;
+  Object.assign(S.ultimo, { ciclo: T.ciclo, cicloDia: hoje() });
+  const ms = (T.ciclo % 4 === 0 ? longa ?? curta : curta) * 60000;
   Object.assign(T, { fase: 'pausa', fimTs: Date.now() + ms, duracaoMs: ms, pausado: false });
   salvar(); agendarTimer(); render();
 }
