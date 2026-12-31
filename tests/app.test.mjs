@@ -115,3 +115,16 @@ test('blocos fora de ordem no config são tratados em ordem de horário', async 
   assert.equal(app.ver('blocoAtual().prox.titulo'), 'Almoço');
   assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
 });
+
+test('config.json salvo com BOM (Bloco de Notas, PowerShell) é lido normalmente', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: '\uFEFF' + configCom([ALMOCO]) });
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(app.ver('blocosDe(hoje()).map(x => x.titulo)'), ['Almoço']);
+});
+
+test('config.json malformado continua avisando e usando o exemplo', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: '{ "semana": ' });
+  assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro/);
+  assert.equal(app.ver('blocoAtual().atual.titulo'), 'Trabalho profundo');
+  assert.equal(app.arquivos['config.json'], '{ "semana": ');
+});

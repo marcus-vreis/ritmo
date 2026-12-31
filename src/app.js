@@ -77,6 +77,7 @@ const exemplo = async () => (await fetch('config.exemplo.json')).text();
 async function carregarConfig() {
   let txt = await ponte.ler('config.json');
   if (!txt) { txt = await exemplo(); await ponte.salvar('config.json', txt) }
+  txt = txt.replace(/^\uFEFF/, ''); // editores do Windows podem gravar UTF-8 com BOM, que o JSON.parse recusa
   try { CONFIG = validarConfig(JSON.parse(txt)); $('#aviso').innerHTML = '' }
   catch (e) {
     CONFIG = validarConfig(JSON.parse(await exemplo()));
