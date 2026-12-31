@@ -35,6 +35,15 @@ npm run dev      # desenvolvimento
 npm run build    # instalador em src-tauri/target/release/bundle/nsis/
 ```
 
+## Testar
+
+```bash
+npm test                                              # lógica da janela principal, com o runner do próprio Node
+cargo test --lib --manifest-path src-tauri/Cargo.toml  # detector de treino (Rust)
+```
+
+`npm test` não precisa de `npm install` e não abre janela: carrega o `src/app.js` com DOM, relógio e Tauri simulados (`tests/arnes.mjs`).
+
 ## Configurar a rotina
 
 A rotina fica em `%APPDATA%\ritmo\config.json`, criado na primeira execução a partir de [`src/config.exemplo.json`](src/config.exemplo.json).

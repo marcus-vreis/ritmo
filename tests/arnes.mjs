@@ -1,0 +1,88 @@
+// Carrega o src/app.js de verdade num contexto isolado, com DOM, relógio e Tauri de mentira.
+// Assim a lógica é testada sem mudar o app nem abrir janela.
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const ler = nome => readFileSync(new URL(`../src/${nome}`, import.meta.url), 'utf8');
+const APP = ler('app.js'), HTML = ler('index.html');
+export const EXEMPLO = ler('config.exemplo.json');
+
+const desescapar = s => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e]));
+
+function elemento() {
+  const ouvintes = {};
+  return {
+    innerHTML: '', textContent: '', value: '', dataset: {}, style: {}, ouvintes,
+    classList: { add() { }, remove() { }, toggle() { } },
+    addEventListener(ev, fn) { (ouvintes[ev] ??= []).push(fn) },
+    dispatchEvent() { }, setAttribute() { }, focus() { }, matches: () => false, querySelectorAll: () => [],
+  };
+}
+
+/** Abre o app em `agora` (ex.: '2026-12-29T10:00:00', hora local) com os arquivos dados. */
+export async function abrir({ agora, config = EXEMPLO, estado = null }) {
+  let relogio = new Date(agora).getTime(), tique;
+  const arquivos = { 'config.json': config, 'estado.json': estado && JSON.stringify(estado) };
+  const alarmes = {}, eventos = {}, els = new Map(), doc = elemento();
+
+  // Um id só existe se estiver no index.html ou em algo já renderizado.
+  const existe = id => [HTML, ...[...els.values()].map(e => e.innerHTML)].some(h => h.includes(`id="${id}"`));
+  doc.querySelector = sel => {
+    if (!sel.startsWith('#')) return null;
+    if (!existe(sel.slice(1))) { els.delete(sel); return null }
+    if (!els.has(sel)) els.set(sel, elemento());
+    return els.get(sel);
+  };
+
+  const comandos = {
+    ler_arquivo: ({ nome }) => arquivos[nome] ?? null,
+    salvar_arquivo: ({ nome, conteudo }) => { arquivos[nome] = conteudo },
+    agendar: ({ chave, ...a }) => { alarmes[chave] = a },
+    cancelar: ({ chave }) => { delete alarmes[chave] },
+  };
+  class DataFalsa extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(relogio) }
+    static now() { return relogio }
+  }
+  const ctx = vm.createContext({
+    document: doc, Date: DataFalsa, console: { warn() { } }, confirm: () => true, alert() { },
+    fetch: async () => ({ text: async () => EXEMPLO }),
+    setTimeout: () => 0, clearTimeout() { }, setInterval: fn => { tique = fn },
+    __TAURI__: {
+      core: { invoke: async (cmd, args) => comandos[cmd]?.(args) },
+      event: { emit() { }, listen(ev, fn) { eventos[ev] = fn } },
+    },
+  });
+  ctx.window = ctx;
+  vm.runInContext(APP, ctx, { filename: 'app.js' });
+  const assentar = () => new Promise(r => setImmediate(r));
+  await assentar();
+
+  const $ = sel => doc.querySelector(sel);
+  const clicarEm = (alvo, ouvintes) => { for (const fn of ouvintes) fn({ target: alvo, preventDefault() { } }) };
+  return {
+    $, arquivos, alarmes,
+    /** Avalia uma expressão dentro do app e devolve uma cópia simples do valor. */
+    ver(expr) { const v = vm.runInContext(expr, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) },
+    irPara: aba => vm.runInContext(`irPara(${JSON.stringify(aba)})`, ctx),
+    /** Avança o relógio e roda um tique do app. */
+    avancar(min) { relogio += min * 60000; tique() },
+    enviar: sel => $(sel).onsubmit({ preventDefault() { } }),
+    /** Clica num botão data-act a partir do HTML dele, como o navegador faria. */
+    async clicar(html) {
+      const dataset = Object.fromEntries([...html.matchAll(/data-([\w-]+)="([^"]*)"/g)].map(m => [m[1], desescapar(m[2])]));
+      const el = { dataset, closest: s => s === '[data-act]' ? el : null };
+      clicarEm(el, doc.ouvintes.click); await assentar();
+    },
+    /** Clica num botão do roteiro guiado. */
+    clicarModal(m) { clicarEm({ closest: () => ({ dataset: { m } }) }, $('#modal').ouvintes.click) },
+  };
+}
+
+/** Config mínimo válido, com a mesma lista de blocos em todos os dias. */
+export const configCom = (blocos, extra = {}) => JSON.stringify({
+  contextos: { vida: { nome: 'Vida' }, lazer: { nome: 'Lazer', metaBlocos: 3 } },
+  rotinas: { revisao: { nome: 'Revisão', minimo: 'Uma linha.', passos: [{ t: 'texto', corpo: 'Respire.' }] }, leitura: { nome: 'Leitura', passos: [{ t: 'texto', corpo: 'Leia.' }] } },
+  semana: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, blocos])),
+  ...extra,
+});
