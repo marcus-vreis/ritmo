@@ -41,6 +41,13 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const dataLonga = k => dataDe(k).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' });
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('ativo'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('ativo'), 2200) }
 
+// Avisos fixos no topo da janela, um por arquivo com problema.
+const avisos = { config: '', estado: '' };
+function avisar(arquivo, html) {
+  avisos[arquivo] = html && `<div class="aviso">${html}</div>`;
+  $('#aviso').innerHTML = avisos.config + avisos.estado;
+}
+
 /* ---------------- config ---------------- */
 let CONFIG;
 const cor = ctx => CONFIG.contextos[ctx]?.cor || '#9ca3af';
@@ -78,22 +85,53 @@ async function carregarConfig() {
   let txt = await ponte.ler('config.json');
   if (!txt) { txt = await exemplo(); await ponte.salvar('config.json', txt) }
   txt = txt.replace(/^\uFEFF/, ''); // editores do Windows podem gravar UTF-8 com BOM, que o JSON.parse recusa
-  try { CONFIG = validarConfig(JSON.parse(txt)); $('#aviso').innerHTML = '' }
+  try { CONFIG = validarConfig(JSON.parse(txt)); avisar('config', '') }
   catch (e) {
     CONFIG = validarConfig(JSON.parse(await exemplo()));
-    $('#aviso').innerHTML = `<div class="aviso"><b>Seu config.json tem um erro</b>, usando o exemplo por enquanto: ${esc(e.message)}</div>`;
+    avisar('config', `<b>Seu config.json tem um erro</b>, usando o exemplo por enquanto: ${esc(e.message)}`);
   }
 }
 
 /* ---------------- estado ---------------- */
 let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
-async function carregarEstado() {
-  let e = null;
-  try { e = JSON.parse(await ponte.ler('estado.json') || 'null') } catch { }
-  S = Object.assign(PADRAO(), e || {});
+const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
+// Lê o texto de um estado.json ou de um backup; lança se não for um estado do ritmo.
+function interpretarEstado(txt) {
+  const e = JSON.parse(txt.replace(/^\uFEFF/, ''));
+  if (!ehObjeto(e)) throw new Error('não é um estado do ritmo');
+  for (const [campo, padrao] of Object.entries(PADRAO())) {
+    if (e[campo] === undefined) continue;
+    if (Array.isArray(padrao) && !Array.isArray(e[campo])) throw new Error(`"${campo}" não é uma lista`);
+    if (ehObjeto(padrao) && !ehObjeto(e[campo])) throw new Error(`"${campo}" não é um objeto`);
+  }
+  return e;
 }
-function salvar() { ponte.salvar('estado.json', JSON.stringify(S)).catch(err => toast('Erro ao salvar: ' + err)) }
+let estadoTravado = false; // há um estado.json com problema e sem cópia: não salvar por cima
+async function carregarEstado() {
+  let txt = null, e = null;
+  try {
+    txt = await ponte.ler('estado.json');
+    if (txt !== null) e = interpretarEstado(txt);
+  } catch (erro) { await preservarEstado(txt, erro) }
+  S = Object.assign(PADRAO(), e);
+}
+// Guarda o conteúdo original em outro arquivo antes que o próximo salvar() o substitua.
+async function preservarEstado(txt, erro) {
+  const d = new Date(), copia = `estado-corrompido-${chaveDe(d)}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.json`;
+  try {
+    if (txt === null) throw erro; // nem deu para ler
+    await ponte.salvar(copia, txt);
+    avisar('estado', `<b>Seu estado.json tem um erro</b>, começando do zero por enquanto. O original está em ${copia}: ${esc(erro.message)}`);
+  } catch (falha) {
+    estadoTravado = true;
+    avisar('estado', `<b>Seu estado.json tem um erro</b> e não consegui copiar o original, então nada será salvo por enquanto: ${esc(falha.message ?? falha)}`);
+  }
+}
+function salvar() {
+  if (estadoTravado) return;
+  ponte.salvar('estado.json', JSON.stringify(S)).catch(err => toast('Erro ao salvar: ' + err));
+}
 function dia(k) { return S.dias[k] ??= { habitos: {}, campos: {}, lazer: {}, checklist: {}, fechado: false } }
 // Blocos da semana-tipo mais os eventos com data daquele dia, em ordem de horário.
 // `chave` identifica o bloco no estado (lazer marcado) e não muda quando entra ou sai um evento.

@@ -151,3 +151,57 @@ test('preset retirado do config durante o bloco não trava o registro', async ()
   assert.equal(app.ver('S.timer.fase'), 'pausa');
   assert.equal(app.ver('S.timer.duracaoMs') / 60000, 8);
 });
+
+const tarefa = (texto, dia, extra = {}) => ({ id: texto, texto, ctx: 'vida', dia, feito: false, top: false, migracoes: 0, ...extra });
+const textos = app => app.ver('S.tarefas.map(t => t.texto)');
+const copias = app => Object.keys(app.arquivos).filter(n => n.startsWith('estado-corrompido-'));
+const anotar = (app, texto) => { app.$('#ntTexto').value = texto; app.enviar('#novaTarefa') };
+
+test('estado.json salvo com BOM mantém os dados', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: '\uFEFF' + JSON.stringify({ tarefas: [tarefa('antiga', '2026-12-29')] }) });
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(textos(app), ['antiga']);
+  assert.deepEqual(copias(app), []);
+});
+
+test('estado.json corrompido é copiado antes de o app salvar por cima, com aviso', async () => {
+  // cortado no meio, zerado, JSON de outra coisa e campo com o tipo errado
+  for (const original of ['\uFEFF{ "tarefas": [{ "texto": "ant', '', '\0\0\0\0', '[]', '{ "tarefas": "nenhuma" }']) {
+    const app = await abrir({ agora: TERCA_10H, estado: original });
+    assert.match(app.$('#aviso').innerHTML, /class="aviso"><b>Seu estado\.json tem um erro/);
+    const [copia, ...resto] = copias(app);
+    assert.deepEqual(resto, []);
+    assert.match(copia, /^estado-corrompido-[\d-]+\.json$/); // o formato que o lib.rs aceita
+    assert.ok(app.$('#aviso').innerHTML.includes(copia));
+    assert.equal(app.arquivos[copia], original);
+
+    anotar(app, 'nova');
+    assert.deepEqual(JSON.parse(app.arquivos['estado.json']).tarefas.map(t => t.texto), ['nova']);
+    assert.equal(app.arquivos[copia], original);
+  }
+});
+
+test('sem conseguir copiar o estado.json corrompido, o app não salva por cima dele', async () => {
+  const original = '{ "tarefas": [';
+  const app = await abrir({ agora: TERCA_10H, estado: original, recusar: nome => nome !== 'estado.json' && nome !== 'config.json' });
+  assert.match(app.$('#aviso').innerHTML, /nada será salvo/);
+  anotar(app, 'nova');
+  assert.equal(app.arquivos['estado.json'], original);
+});
+
+test('estado.json que não dá para ler não é sobrescrito', async () => {
+  const erro = new Error('stream did not contain valid UTF-8');
+  const app = await abrir({ agora: TERCA_10H, estado: erro });
+  assert.match(app.$('#aviso').innerHTML, /nada será salvo.*valid UTF-8/);
+  anotar(app, 'nova');
+  assert.equal(app.arquivos['estado.json'], erro);
+});
+
+test('recarregar o config não apaga o aviso do estado.json', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: '{', config: '{' });
+  assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro.*Seu estado\.json tem um erro/);
+  app.arquivos['config.json'] = configCom([ALMOCO]);
+  await app.clicar('data-act="recarregar"');
+  assert.doesNotMatch(app.$('#aviso').innerHTML, /config\.json/);
+  assert.match(app.$('#aviso').innerHTML, /Seu estado\.json tem um erro/);
+});

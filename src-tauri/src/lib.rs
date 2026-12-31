@@ -37,8 +37,18 @@ fn pasta(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(d)
 }
 
+/// Além dos arquivos do app, só a cópia de um estado.json com erro:
+/// "estado-corrompido-<data e hora>.json", com o miolo limitado a dígitos e hífens.
+fn permitido(nome: &str) -> bool {
+    ARQUIVOS.contains(&nome)
+        || nome
+            .strip_prefix("estado-corrompido-")
+            .and_then(|resto| resto.strip_suffix(".json"))
+            .is_some_and(|quando| !quando.is_empty() && quando.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+}
+
 fn caminho(app: &AppHandle, nome: &str) -> Result<PathBuf, String> {
-    if !ARQUIVOS.contains(&nome) {
+    if !permitido(nome) {
         return Err(format!("arquivo não permitido: {nome}"));
     }
     Ok(pasta(app)?.join(nome))
@@ -220,4 +230,32 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o ritmo");
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn aceita_os_arquivos_do_app_e_a_copia_do_estado_corrompido() {
+        assert!(permitido("config.json"));
+        assert!(permitido("estado.json"));
+        assert!(permitido("estado-corrompido-2026-12-29-100000.json"));
+    }
+
+    #[test]
+    fn recusa_qualquer_outro_nome() {
+        for nome in [
+            "",
+            "outro.json",
+            "../estado.json",
+            "estado-corrompido-.json",
+            "estado-corrompido-2026.exe",
+            "estado-corrompido-../../x.json",
+            "estado-corrompido-..\\x.json",
+            "estado-corrompido-C:1.json",
+        ] {
+            assert!(!permitido(nome), "{nome}");
+        }
+    }
 }

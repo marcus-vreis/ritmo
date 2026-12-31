@@ -9,6 +9,8 @@ export const EXEMPLO = ler('config.exemplo.json');
 
 const desescapar = s => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e]));
 
+const ehCru = v => v === null || typeof v === 'string' || v instanceof Error;
+
 function elemento() {
   const ouvintes = {};
   return {
@@ -19,11 +21,13 @@ function elemento() {
   };
 }
 
-/** Abre o app em `agora` (ex.: '2026-12-29T10:00:00', hora local) com os arquivos dados. */
-export async function abrir({ agora, config = EXEMPLO, estado = null }) {
+/** Abre o app em `agora` (ex.: '2026-12-29T10:00:00', hora local) com os arquivos dados.
+    `estado` em texto vai como está para o estado.json; um Error faz a leitura dele falhar.
+    `recusar(nome)` diz quais arquivos não podem ser gravados. */
+export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = () => false }) {
   let relogio = new Date(agora).getTime(), tique;
-  const arquivos = { 'config.json': config, 'estado.json': estado && JSON.stringify(estado) };
-  const alarmes = {}, eventos = {}, els = new Map(), doc = elemento();
+  const arquivos = { 'config.json': config, 'estado.json': ehCru(estado) ? estado : JSON.stringify(estado) };
+  const alarmes = {}, eventos = {}, alertas = [], els = new Map(), doc = elemento();
 
   // Um id só existe se estiver no index.html ou em algo já renderizado.
   const existe = id => [HTML, ...[...els.values()].map(e => e.innerHTML)].some(h => h.includes(`id="${id}"`));
@@ -35,8 +39,8 @@ export async function abrir({ agora, config = EXEMPLO, estado = null }) {
   };
 
   const comandos = {
-    ler_arquivo: ({ nome }) => arquivos[nome] ?? null,
-    salvar_arquivo: ({ nome, conteudo }) => { arquivos[nome] = conteudo },
+    ler_arquivo({ nome }) { if (arquivos[nome] instanceof Error) throw arquivos[nome]; return arquivos[nome] ?? null },
+    salvar_arquivo({ nome, conteudo }) { if (recusar(nome)) throw new Error('disco cheio'); arquivos[nome] = conteudo },
     agendar: ({ chave, ...a }) => { alarmes[chave] = a },
     cancelar: ({ chave }) => { delete alarmes[chave] },
   };
@@ -45,7 +49,7 @@ export async function abrir({ agora, config = EXEMPLO, estado = null }) {
     static now() { return relogio }
   }
   const ctx = vm.createContext({
-    document: doc, Date: DataFalsa, console: { warn() { } }, confirm: () => true, alert() { },
+    document: doc, Date: DataFalsa, console: { warn() { } }, confirm: () => true, alert(msg) { alertas.push(msg) },
     fetch: async () => ({ text: async () => EXEMPLO }),
     setTimeout: () => 0, clearTimeout() { }, setInterval: fn => { tique = fn },
     __TAURI__: {
@@ -61,12 +65,16 @@ export async function abrir({ agora, config = EXEMPLO, estado = null }) {
   const $ = sel => doc.querySelector(sel);
   const clicarEm = (alvo, ouvintes) => { for (const fn of ouvintes) fn({ target: alvo, preventDefault() { } }) };
   return {
-    $, arquivos, alarmes,
+    $, arquivos, alarmes, alertas,
     /** Avalia uma expressão dentro do app e devolve uma cópia simples do valor. */
     ver(expr) { const v = vm.runInContext(expr, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) },
     irPara: aba => vm.runInContext(`irPara(${JSON.stringify(aba)})`, ctx),
     /** Avança o relógio e roda um tique do app. */
     avancar(min) { relogio += min * 60000; tique() },
+    /** Entrega um evento do Rust ao app. */
+    emitir: (ev, payload) => eventos[ev]({ payload }),
+    /** Escolhe um arquivo com esse texto num <input type="file">. */
+    async escolherArquivo(sel, texto) { await $(sel).onchange({ target: { files: [{ text: async () => texto }] } }); await assentar() },
     enviar: sel => $(sel).onsubmit({ preventDefault() { } }),
     /** Clica num botão data-act a partir do HTML dele, como o navegador faria. */
     async clicar(html) {
