@@ -566,7 +566,7 @@ function renderSistema() {
     <div class="grade"><div>${gpus}</div><div>
       <div class="cartao"><h2>CPU e memória</h2><div class="tiles" style="grid-template-columns:1fr 1fr">
         ${tile('CPU', `${Math.round(A.cpu)}%`, '', A.cpu)}
-        ${tile('RAM', `${GB(A.ramUsada)}`, `/ ${Math.round(A.ramTotal / 1024 ** 3)} GB`, A.ramUsada / A.ramTotal * 100, 92)}</div>
+        ${tile('RAM', `${GB(A.ramUsada)}`, `/ ${Math.round(A.ramTotal / 1024 ** 3)} GB`, A.ramTotal ? A.ramUsada / A.ramTotal * 100 : 0, 92)}</div>
         ${spark('cpu', SIS.hist.map(h => h.cpu), 100, 'CPU, últimos 10 min', v => `${Math.round(v)}%`)}</div>
       <div class="cartao"><h2>Discos</h2>${A.discos.map(d => { const livre = d.total ? d.livre / d.total : 1; return `<div class="medida"><div class="topo">${esc(d.ponto)}<b>${GB(d.livre)} GB livres</b></div>
         <div class="barra"><div style="width:${(1 - livre) * 100}%;background:${livre < 0.1 ? 'var(--alerta)' : 'var(--acento)'}"></div></div></div>` }).join('')}</div>

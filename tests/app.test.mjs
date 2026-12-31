@@ -317,6 +317,17 @@ test('monitor mostra quanto do disco está ocupado e destaca o quase cheio', asy
   assert.match(app.$('#sistema').innerHTML, /C:.*?width:95%;background:var\(--alerta\)/s);
 });
 
+test('monitor desenha zero quando a RAM vem com total 0', async () => {
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('sistema');
+  for (const ramUsada of [0, 8e9]) {
+    app.emitir('sistema', [{ ...amostra(16e9, { ponto: 'C:', livre: 25, total: 100 }), ramUsada, ramTotal: 0 }, false]);
+    const html = app.$('#sistema').innerHTML;
+    assert.doesNotMatch(html, /NaN|Infinity/);
+    assert.match(html, />RAM<.*?width:0%;background:var\(--acento\)/s);
+  }
+});
+
 test('o preset escolhido vale mesmo sem ser o primeiro da lista', async () => {
   const app = await abrir({ agora: TERCA_10H, estado: { ultimo: { som: 'nenhum', preset: '50/10', ciclo: 2, cicloDia: '2026-12-29' } } });
   for (const pausa of [10, 20]) {
