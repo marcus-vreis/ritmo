@@ -107,3 +107,11 @@ test('um evento de lazer é marcado sem mexer no bloco de lazer da semana', asyn
   await app.clicar(botaoLazer(app, 'Livre'));
   assert.equal(lazerDaSemana(app), '2');
 });
+
+test('blocos fora de ordem no config são tratados em ordem de horário', async () => {
+  const cedo = { ini: '07:00', fim: '07:10', titulo: 'Começar o dia', ctx: 'vida' };
+  const app = await abrir({ agora: TERCA_10H, config: configCom([LEITURA, LIVRE, REVISAO, ALMOCO, cedo]) });
+  assert.deepEqual(app.ver('blocosDe(hoje()).map(x => x.ini)'), ['07:00', '12:00', '19:00', '21:30', '22:00']);
+  assert.equal(app.ver('blocoAtual().prox.titulo'), 'Almoço');
+  assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+});

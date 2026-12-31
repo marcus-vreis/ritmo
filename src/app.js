@@ -99,7 +99,7 @@ function dia(k) { return S.dias[k] ??= { habitos: {}, campos: {}, lazer: {}, che
 function blocosDe(k) {
   const ev = CONFIG.eventos.filter(e => e.data === k).map(e => ({ ...e, chave: `${e.ini} ${e.titulo}` }));
   const L = CONFIG.semana[dataDe(k).getDay()].map((x, i) => ({ ...x, chave: i }));
-  return ev.length ? [...L, ...ev].sort((a, b) => minDe(a.ini) - minDe(b.ini)) : L;
+  return [...L, ...ev].sort((a, b) => minDe(a.ini) - minDe(b.ini));
 }
 function blocoAtual() {
   const L = blocosDe(hoje()), n = agoraMin();
