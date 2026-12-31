@@ -109,6 +109,38 @@ async function carregarConfig() {
 let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
 const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
+const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
+// Recusa só o que quebraria uma tela, uma conta ou o que a pessoa marcasse depois. O resto passa como está.
+function conferirItens(e) {
+  const exigir = (ok, campo, tipo) => { if (!ok) throw new Error(`"${campo}" não é ${tipo}`) };
+  for (const [k, d] of Object.entries(e.dias ?? {})) {
+    if (d === null) continue; // dia() recria
+    exigir(ehObjeto(d), `dias.${k}`, 'um objeto');
+    // Numa lista, o que é marcado por nome some ao salvar. O checklist é marcado só pela posição.
+    for (const c of ['habitos', 'campos', 'lazer']) exigir(ehObjeto(d[c]), `dias.${k}.${c}`, 'um objeto');
+    exigir(ehObjeto(d.checklist) || Array.isArray(d.checklist), `dias.${k}.checklist`, 'um objeto');
+    for (const [r, v] of Object.entries(d.campos)) exigir(typeof v === 'object', `dias.${k}.campos.${r}`, 'um objeto');
+  }
+  for (const lista of ['tarefas', 'sessoes', 'inbox', 'ciclosGpu'])
+    e[lista]?.forEach((x, i) => exigir(x !== null, `${lista}[${i}]`, 'um objeto'));
+  // Tarefa ou sessão sem dia nunca aparece.
+  e.tarefas?.forEach((t, i) => {
+    if (typeof t.dia !== 'string') return;
+    exigir(typeof t.id === 'string', `tarefas[${i}].id`, 'um texto');
+    exigir(t.migracoes === undefined || ehNumero(t.migracoes), `tarefas[${i}].migracoes`, 'um número');
+  });
+  e.sessoes?.forEach((s, i) => { if (typeof s.dia === 'string') exigir(ehNumero(s.minutos), `sessoes[${i}].minutos`, 'um número') });
+  e.ciclosGpu?.forEach((c, i) => {
+    for (const campo of ['inicioMs', 'fimMs']) exigir(ehNumero(c[campo]), `ciclosGpu[${i}].${campo}`, 'um número');
+    exigir(Array.isArray(c.processos), `ciclosGpu[${i}].processos`, 'uma lista');
+  });
+  const T = e.timer;
+  if (T && ['foco', 'pausa', 'registro'].includes(T.fase)) { // outra coisa o primeiro tique descarta
+    exigir(ehNumero(T.duracaoMs), 'timer.duracaoMs', 'um número');
+    if (T.fase !== 'pausa') exigir(ehNumero(T.iniTs), 'timer.iniTs', 'um número');
+    if (T.fase !== 'registro' && T.pausado) exigir(ehNumero(T.restante), 'timer.restante', 'um número');
+  }
+}
 // Lê o texto de um estado.json ou de um backup; lança se não for um estado do ritmo.
 function interpretarEstado(txt) {
   const e = JSON.parse(txt.replace(/^\uFEFF/, ''));
@@ -118,12 +150,14 @@ function interpretarEstado(txt) {
     if (Array.isArray(padrao) && !Array.isArray(e[campo])) throw new Error(`"${campo}" não é uma lista`);
     if (ehObjeto(padrao) && !ehObjeto(e[campo])) throw new Error(`"${campo}" não é um objeto`);
   }
+  conferirItens(e);
   return e;
 }
 // O app sempre exporta estes três campos; sem eles, o JSON é de outra coisa.
 function interpretarBackup(txt) {
   const e = interpretarEstado(txt);
-  if (!e.dias || !e.tarefas || !e.sessoes) throw new Error('não é um backup do ritmo');
+  const faltam = ['dias', 'tarefas', 'sessoes'].filter(c => !e[c]);
+  if (faltam.length) throw new Error(`não é um backup do ritmo (falta ${faltam.map(c => `"${c}"`).join(', ')})`);
   return e;
 }
 let estadoTravado = false; // há um estado.json com problema e sem cópia: não salvar por cima
@@ -628,7 +662,7 @@ function renderAjustes() {
   $('#impEstado').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     let d;
-    try { d = interpretarBackup(await f.text()) } catch { return alert('Arquivo inválido.') }
+    try { d = interpretarBackup(await f.text()) } catch (err) { return alert('Arquivo inválido: ' + err.message) }
     if (!confirm('Substituir todos os dados atuais pelo arquivo?')) return;
     S = Object.assign(PADRAO(), d);
     estadoTravado = false; avisar('estado', '');
