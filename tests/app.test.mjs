@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { abrir, configCom } from './arnes.mjs';
+import { abrir, configCom, EXEMPLO } from './arnes.mjs';
 
 const TERCA_10H = '2026-12-29T10:00:00';
 const SEM_SOM = { ultimo: { som: 'nenhum' } };
@@ -204,4 +204,52 @@ test('recarregar o config não apaga o aviso do estado.json', async () => {
   await app.clicar('data-act="recarregar"');
   assert.doesNotMatch(app.$('#aviso').innerHTML, /config\.json/);
   assert.match(app.$('#aviso').innerHTML, /Seu estado\.json tem um erro/);
+});
+
+const FOCO_ATE_10H25 = { fase: 'foco', tarefa: 'escrever', passo: 'abrir', ctx: 'vida', preset: '25/5', som: 'nenhum', iniTs: new Date(TERCA_10H).getTime(), fimTs: new Date(TERCA_10H).getTime() + 25 * 60000, duracaoMs: 25 * 60000, pausado: false };
+// Como sai do Exportar dados.
+const backup = (extra = {}) => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [], ...extra });
+
+test('importar dados refaz os lembretes e traz para hoje as tarefas atrasadas', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO, LEITURA]), estado: { timer: FOCO_ATE_10H25 } });
+  assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+  assert.equal(app.alarmes.timer.titulo, 'Bloco de foco concluído');
+  app.irPara('ajustes');
+  await app.escolherArquivo('#impEstado', JSON.stringify(backup({
+    tarefas: [tarefa('atrasada', '2026-12-27')],
+    dias: { '2026-12-29': { habitos: { revisao: 'completo' }, campos: {}, lazer: {}, checklist: {}, fechado: false } },
+  })));
+  assert.deepEqual(app.alertas, []);
+  assert.deepEqual(app.ver('S.tarefas.map(t => [t.dia, t.migracoes])'), [['2026-12-29', 1]]);
+  assert.equal(app.alarmes.ancora.titulo, 'Ler');
+  assert.equal(app.alarmes.timer, undefined);
+  assert.deepEqual(JSON.parse(app.arquivos['estado.json']), app.ver('S'));
+});
+
+test('importar dados com um bloco de foco em andamento agenda o fim dele', async () => {
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('ajustes');
+  await app.escolherArquivo('#impEstado', JSON.stringify(backup({ timer: FOCO_ATE_10H25 })));
+  assert.equal(app.alarmes.timer.quandoMs, FOCO_ATE_10H25.fimTs);
+});
+
+test('importar um arquivo que não é backup avisa e não mexe nos dados', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: backup({ tarefas: [tarefa('antiga', '2026-12-29')] }) });
+  app.irPara('ajustes');
+  const antes = app.ver('S'), salvo = app.arquivos['estado.json'];
+  const arquivos = ['{', 'null', '5', '[]', '{}', EXEMPLO, JSON.stringify(backup({ tarefas: {} })), JSON.stringify(backup({ dias: [] }))];
+  for (const [i, texto] of arquivos.entries()) {
+    await app.escolherArquivo('#impEstado', texto);
+    assert.deepEqual(app.alertas, Array(i + 1).fill('Arquivo inválido.'), texto);
+    assert.deepEqual(app.ver('S'), antes);
+    assert.equal(app.arquivos['estado.json'], salvo);
+  }
+});
+
+test('importar um backup volta a salvar quando o estado.json estava com problema', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: new Error('stream did not contain valid UTF-8') });
+  app.irPara('ajustes');
+  await app.escolherArquivo('#impEstado', JSON.stringify(backup({ tarefas: [tarefa('do backup', '2026-12-29')] })));
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(JSON.parse(app.arquivos['estado.json']).tarefas.map(t => t.texto), ['do backup']);
 });

@@ -107,6 +107,12 @@ function interpretarEstado(txt) {
   }
   return e;
 }
+// O app sempre exporta estes três campos; sem eles, o JSON é de outra coisa.
+function interpretarBackup(txt) {
+  const e = interpretarEstado(txt);
+  if (!e.dias || !e.tarefas || !e.sessoes) throw new Error('não é um backup do ritmo');
+  return e;
+}
 let estadoTravado = false; // há um estado.json com problema e sem cópia: não salvar por cima
 async function carregarEstado() {
   let txt = null, e = null;
@@ -607,8 +613,12 @@ function renderAjustes() {
   };
   $('#impEstado').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
-    try { const d = JSON.parse(await f.text()); if (!confirm('Substituir todos os dados atuais pelo arquivo?')) return; S = Object.assign(PADRAO(), d); salvar(); toast('Dados importados.'); render() }
-    catch { alert('Arquivo inválido.') }
+    let d;
+    try { d = interpretarBackup(await f.text()) } catch { return alert('Arquivo inválido.') }
+    if (!confirm('Substituir todos os dados atuais pelo arquivo?')) return;
+    S = Object.assign(PADRAO(), d);
+    estadoTravado = false; avisar('estado', '');
+    salvar(); migrar(); agendarTimer(); agendarAncora(); toast('Dados importados.'); render();
   };
 }
 
