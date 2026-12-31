@@ -3,7 +3,8 @@ mod monitor;
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
+    io::Write,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Mutex,
@@ -22,6 +23,7 @@ use tauri_plugin_notification::NotificationExt;
 
 const ARG_MINIMIZADO: &str = "--minimizado";
 const ARQUIVOS: [&str; 2] = ["config.json", "estado.json"];
+const PREFIXO_COPIA: &str = "estado-corrompido-";
 
 /// Alarmes nomeados ("timer", "ancora"). Reagendar uma chave invalida o alarme anterior dela.
 #[derive(Default)]
@@ -42,7 +44,7 @@ fn pasta(app: &AppHandle) -> Result<PathBuf, String> {
 fn permitido(nome: &str) -> bool {
     ARQUIVOS.contains(&nome)
         || nome
-            .strip_prefix("estado-corrompido-")
+            .strip_prefix(PREFIXO_COPIA)
             .and_then(|resto| resto.strip_suffix(".json"))
             .is_some_and(|quando| !quando.is_empty() && quando.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
 }
@@ -56,11 +58,39 @@ fn caminho(app: &AppHandle, nome: &str) -> Result<PathBuf, String> {
 
 #[tauri::command]
 fn ler_arquivo(app: AppHandle, nome: String) -> Result<Option<String>, String> {
-    let p = caminho(&app, &nome)?;
+    ler(&caminho(&app, &nome)?)
+}
+
+fn ler(p: &Path) -> Result<Option<String>, String> {
     if !p.exists() {
         return Ok(None);
     }
-    fs::read_to_string(p).map(Some).map_err(|e| e.to_string())
+    let bytes = fs::read(p).map_err(|e| e.to_string())?;
+    String::from_utf8(bytes).map(Some).map_err(|_| "o arquivo não é um texto UTF-8 válido".to_string())
+}
+
+/// Guarda uma cópia do estado.json com erro antes que o app salve por cima dele e devolve o nome dela.
+/// `quando` é a data e hora local, só com dígitos e hífens.
+#[tauri::command]
+fn preservar_estado(app: AppHandle, quando: String) -> Result<String, String> {
+    copiar_estado(&pasta(&app)?, &quando)
+}
+
+/// Copia os bytes como estão: o arquivo pode nem ser texto. Nunca escreve sobre uma cópia que já existe.
+fn copiar_estado(dir: &Path, quando: &str) -> Result<String, String> {
+    let nome = format!("{PREFIXO_COPIA}{quando}.json");
+    if !permitido(&nome) {
+        return Err(format!("arquivo não permitido: {nome}"));
+    }
+    let bytes = fs::read(dir.join("estado.json")).map_err(|e| e.to_string())?;
+    let p = dir.join(&nome);
+    let mut f = fs::File::create_new(&p).map_err(|e| e.to_string())?;
+    if let Err(e) = f.write_all(&bytes) {
+        drop(f);
+        let _ = fs::remove_file(&p); // cópia pela metade
+        return Err(e.to_string());
+    }
+    Ok(nome)
 }
 
 /// Escreve num temporário e renomeia, para não corromper o arquivo se o app fechar no meio.
@@ -172,6 +202,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ler_arquivo,
             salvar_arquivo,
+            preservar_estado,
             abrir_pasta,
             agendar,
             cancelar,
@@ -257,5 +288,69 @@ mod testes {
         ] {
             assert!(!permitido(nome), "{nome}");
         }
+    }
+
+    /// Pasta temporária com um estado.json sintético, apagada no fim do teste.
+    struct Pasta(PathBuf);
+
+    impl Pasta {
+        fn com_estado(bytes: &[u8]) -> Self {
+            static N: AtomicU64 = AtomicU64::new(0);
+            let d = std::env::temp_dir().join(format!("ritmo-teste-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+            fs::create_dir(&d).unwrap();
+            let p = Self(d);
+            p.gravar(bytes);
+            p
+        }
+
+        fn gravar(&self, bytes: &[u8]) {
+            fs::write(self.0.join("estado.json"), bytes).unwrap();
+        }
+
+        fn ler(&self, nome: &str) -> Vec<u8> {
+            fs::read(self.0.join(nome)).unwrap()
+        }
+
+        fn arquivos(&self) -> Vec<String> {
+            let mut v: Vec<String> =
+                fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        }
+    }
+
+    impl Drop for Pasta {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const NAO_UTF8: &[u8] = b"{\"tarefas\":[{\"texto\":\"revis\xe3o\"}]}\x00\xff\xfe";
+
+    #[test]
+    fn estado_que_nao_e_utf8_e_copiado_byte_a_byte() {
+        let p = Pasta::com_estado(NAO_UTF8);
+        let copia = copiar_estado(&p.0, "2026-12-29-100000").expect("deveria copiar mesmo sem conseguir ler como texto");
+        assert_eq!(copia, "estado-corrompido-2026-12-29-100000.json");
+        assert_eq!(p.ler(&copia), NAO_UTF8);
+        assert_eq!(p.ler("estado.json"), NAO_UTF8);
+        assert_eq!(ler(&p.0.join("estado.json")), Err("o arquivo não é um texto UTF-8 válido".to_string()));
+    }
+
+    #[test]
+    fn a_copia_so_aceita_os_nomes_permitidos() {
+        let p = Pasta::com_estado(b"{");
+        for quando in ["", "../x", "..\\x", "C:1", "2026.json/../x"] {
+            assert!(copiar_estado(&p.0, quando).is_err(), "{quando}");
+        }
+        assert_eq!(p.arquivos(), ["estado.json"]);
+    }
+
+    #[test]
+    fn sem_estado_nao_ha_o_que_copiar() {
+        let p = Pasta::com_estado(b"");
+        fs::remove_file(p.0.join("estado.json")).unwrap();
+        assert!(copiar_estado(&p.0, "2026-12-29-100000").is_err());
+        assert!(p.arquivos().is_empty());
     }
 }

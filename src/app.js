@@ -15,6 +15,13 @@ const ponte = {
     if (TAURI) return TAURI.core.invoke('salvar_arquivo', { nome, conteudo });
     try { localStorage.setItem('ritmo.' + nome, conteudo) } catch { }
   },
+  // Copia o estado.json como está no disco e devolve o nome da cópia.
+  async preservarEstado(quando) {
+    if (TAURI) return TAURI.core.invoke('preservar_estado', { quando });
+    const copia = `estado-corrompido-${quando}.json`;
+    await this.salvar(copia, await this.ler('estado.json'));
+    return copia;
+  },
   agendar(chave, quandoMs, titulo, corpo) { if (TAURI) TAURI.core.invoke('agendar', { chave, quandoMs: Math.round(quandoMs), titulo, corpo }) },
   cancelar(chave) { if (TAURI) TAURI.core.invoke('cancelar', { chave }) },
   autostart(ligar) { return TAURI ? TAURI.core.invoke('autostart', ligar === undefined ? {} : { ligar }) : Promise.resolve(false) },
@@ -121,20 +128,20 @@ function interpretarBackup(txt) {
 }
 let estadoTravado = false; // há um estado.json com problema e sem cópia: não salvar por cima
 async function carregarEstado() {
-  let txt = null, e = null;
+  let e = null;
   try {
-    txt = await ponte.ler('estado.json');
+    const txt = await ponte.ler('estado.json');
     if (txt !== null) e = interpretarEstado(txt);
-  } catch (erro) { await preservarEstado(txt, erro) }
+  } catch (erro) { await preservarEstado(erro) }
   S = Object.assign(PADRAO(), e);
 }
-// Guarda o conteúdo original em outro arquivo antes que o próximo salvar() o substitua.
-async function preservarEstado(txt, erro) {
-  const d = new Date(), copia = `estado-corrompido-${chaveDe(d)}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.json`;
+// Guarda o arquivo original em outro antes que o próximo salvar() o substitua.
+// Quem copia é o Rust, em bytes: o arquivo pode nem ter sido lido como texto.
+async function preservarEstado(erro) {
+  const d = new Date();
   try {
-    if (txt === null) throw erro; // nem deu para ler
-    await ponte.salvar(copia, txt);
-    avisar('estado', `<b>Seu estado.json tem um erro</b>, começando do zero por enquanto. O original está em ${copia}: ${esc(erro.message)}`);
+    const copia = await ponte.preservarEstado(`${chaveDe(d)}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`);
+    avisar('estado', `<b>Seu estado.json tem um erro</b>, começando do zero por enquanto. O original está em ${esc(copia)}: ${esc(erro.message ?? erro)}`);
   } catch (falha) {
     estadoTravado = true;
     avisar('estado', `<b>Seu estado.json tem um erro</b> e não consegui copiar o original, então nada será salvo por enquanto: ${esc(falha.message ?? falha)}`);

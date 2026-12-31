@@ -9,7 +9,7 @@ export const EXEMPLO = ler('config.exemplo.json');
 
 const desescapar = s => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e]));
 
-const ehCru = v => v === null || typeof v === 'string' || v instanceof Error;
+const ehCru = v => v === null || typeof v === 'string' || v instanceof Error || v instanceof Uint8Array;
 
 function elemento() {
   const ouvintes = {};
@@ -22,7 +22,7 @@ function elemento() {
 }
 
 /** Abre o app em `agora` (ex.: '2026-12-29T10:00:00', hora local) com os arquivos dados.
-    `estado` em texto vai como está para o estado.json; um Error faz a leitura dele falhar.
+    `estado` em texto ou em bytes vai como está para o estado.json; um Error faz a leitura e a cópia dele falharem.
     `recusar(nome)` diz quais arquivos não podem ser gravados. */
 export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = () => false }) {
   let relogio = new Date(agora).getTime(), tique;
@@ -39,7 +39,20 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
   };
 
   const comandos = {
-    ler_arquivo({ nome }) { if (arquivos[nome] instanceof Error) throw arquivos[nome]; return arquivos[nome] ?? null },
+    ler_arquivo({ nome }) {
+      const a = arquivos[nome];
+      if (a instanceof Error) throw a;
+      if (a instanceof Uint8Array) throw 'o arquivo não é um texto UTF-8 válido'; // o lib.rs rejeita com texto, não com Error
+      return a ?? null;
+    },
+    // A cópia byte a byte é testada no lib.rs; aqui só importa o contrato: recebe a data e devolve o nome.
+    preservar_estado({ quando }) {
+      const nome = `estado-corrompido-${quando}.json`;
+      if (arquivos['estado.json'] instanceof Error) throw arquivos['estado.json'];
+      if (recusar(nome)) throw new Error('disco cheio');
+      arquivos[nome] = arquivos['estado.json'];
+      return nome;
+    },
     salvar_arquivo({ nome, conteudo }) { if (recusar(nome)) throw new Error('disco cheio'); arquivos[nome] = conteudo },
     agendar: ({ chave, ...a }) => { alarmes[chave] = a },
     cancelar: ({ chave }) => { delete alarmes[chave] },

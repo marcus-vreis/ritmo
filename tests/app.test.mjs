@@ -181,6 +181,20 @@ test('estado.json corrompido é copiado antes de o app salvar por cima, com avis
   }
 });
 
+test('estado.json que não é UTF-8 é copiado em bytes antes de o app salvar por cima', async () => {
+  const original = Uint8Array.from([0x7b, 0xe3, 0x00, 0xff, 0xfe]);
+  const app = await abrir({ agora: TERCA_10H, estado: original });
+  const [copia, ...resto] = copias(app);
+  assert.deepEqual(resto, []);
+  assert.equal(app.arquivos[copia], original);
+  assert.match(app.$('#aviso').innerHTML, /começando do zero.*UTF-8/);
+  assert.ok(app.$('#aviso').innerHTML.includes(copia));
+
+  anotar(app, 'nova');
+  assert.deepEqual(JSON.parse(app.arquivos['estado.json']).tarefas.map(t => t.texto), ['nova']);
+  assert.equal(app.arquivos[copia], original);
+});
+
 test('sem conseguir copiar o estado.json corrompido, o app não salva por cima dele', async () => {
   const original = '{ "tarefas": [';
   const app = await abrir({ agora: TERCA_10H, estado: original, recusar: nome => nome !== 'estado.json' && nome !== 'config.json' });
