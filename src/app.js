@@ -72,8 +72,14 @@ function validarConfig(c) {
     if (!c.contextos[x.ctx]) erros.push(`eventos[${i}]: contexto "${x.ctx}" não existe`);
     if (x.rotina && !c.rotinas[x.rotina]) erros.push(`eventos[${i}]: rotina "${x.rotina}" não existe`);
   });
+  const fechar = c.fechamento?.rotina;
+  if (fechar && !c.rotinas[fechar]) erros.push(`fechamento: rotina "${fechar}" não existe`);
+  Object.entries(c.presets || {}).forEach(([nome, p]) => {
+    // A pausa longa é opcional.
+    if (!Array.isArray(p) || !(p[0] > 0 && p[1] >= 0 && (p[2] ?? 0) >= 0)) erros.push(`presets.${nome}: use [foco, pausa, pausa longa] em minutos`);
+  });
   if (erros.length) throw new Error(erros.slice(0, 4).join('; '));
-  c.presets ??= { '25/5': [25, 5, 15], '50/10': [50, 10, 20] };
+  if (!Object.keys(c.presets || {}).length) c.presets = { '25/5': [25, 5, 15], '50/10': [50, 10, 20] };
   c.habitos ??= [];
   c.checklistNoite ??= [];
   c.eventos ??= [];
@@ -624,10 +630,11 @@ function renderAjustes() {
 
 /* ================= ROTINAS GUIADAS ================= */
 let M = null; // { r, k, i, fimTs }
+const passosDe = r => CONFIG.rotinas[r].passos || []; // uma rotina pode ser só um hábito, sem roteiro
 function abrirRotina(r, k) { M = { r, k, i: 0, fimTs: null }; renderModal(); $('#fundoModal').classList.add('ativo') }
 function fecharModal() { M = null; $('#fundoModal').classList.remove('ativo'); render() }
 function renderModal() {
-  const R = CONFIG.rotinas[M.r], p = R.passos[M.i], D = dia(M.k), ult = M.i === R.passos.length - 1;
+  const R = CONFIG.rotinas[M.r], passos = passosDe(M.r), p = passos[M.i] || {}, D = dia(M.k), ult = M.i >= passos.length - 1;
   const campos = D.campos[M.r] ??= {};
   let c = '';
   if (p.t === 'texto') c = `${p.titulo ? `<h4>${esc(p.titulo)}</h4>` : ''}<div class="texto-passo">${esc(p.corpo)}</div>`;
@@ -639,7 +646,7 @@ function renderModal() {
   if (p.t === 'contador') { const n = campos[M.i] || 0; c = `<h4>${esc(p.rotulo)}: ${n} de ${p.alvo}</h4><div class="contas">${[...Array(p.alvo)].map((_, i) => `<span class="conta ${i < n ? 'on' : ''}"></span>`).join('')}</div><div class="linha"><button class="btn" data-m="mais">+1</button><button class="btn fantasma" data-m="menos">−1</button></div>` }
   if (p.t === 'copiar') c = `<h4>Pronto</h4><p class="muted">Copie e leve para onde precisar.</p><button class="btn" data-m="copiar">Copiar como texto</button>`;
   $('#modal').innerHTML = `<div class="topo-modal"><h3>${esc(R.nome)}</h3><button class="btn peq fantasma" data-m="fechar">✕</button></div>
-    <div class="passos">${R.passos.map((_, i) => `<span class="${i <= M.i ? 'on' : ''}"></span>`).join('')}</div>
+    <div class="passos">${passos.map((_, i) => `<span class="${i <= M.i ? 'on' : ''}"></span>`).join('')}</div>
     ${R.minimo ? `<p class="minimo-nota">Versão mínima: ${esc(R.minimo)}</p>` : ''}${c}
     <div class="rodape-modal">${M.i > 0 ? '<button class="btn fantasma" data-m="ant">‹ Voltar</button>' : ''}<span style="flex:1"></span>
       ${R.minimo ? '<button class="btn" data-m="minimo">Concluir no mínimo</button>' : ''}
@@ -648,7 +655,7 @@ function renderModal() {
 }
 function guardarCampo() {
   const el = $('#mCampo'); if (!el || !M) return;
-  const p = CONFIG.rotinas[M.r].passos[M.i], D = dia(M.k);
+  const p = passosDe(M.r)[M.i], D = dia(M.k);
   D.campos[M.r][M.i] = el.value;
   if (p.tarefaEmDias !== undefined && el.value.trim()) {
     const txt = (p.prefixoTarefa || '') + el.value.trim();
@@ -658,21 +665,21 @@ function guardarCampo() {
 }
 $('#modal').addEventListener('click', e => {
   const a = e.target.closest('[data-m]')?.dataset.m; if (!a || !M) return;
-  const R = CONFIG.rotinas[M.r], D = dia(M.k);
+  const passos = passosDe(M.r), D = dia(M.k);
   guardarCampo();
   if (a === 'fechar') return fecharModal();
   if (a === 'prox') { M.i++; M.fimTs = null }
   if (a === 'ant') { M.i--; M.fimTs = null }
-  if (a === 'timer') { M.fimTs = Date.now() + R.passos[M.i].min * 60000; sino('inicio') }
-  if (a === 'mais' || a === 'menos') { const cc = D.campos[M.r]; cc[M.i] = Math.max(0, Math.min(R.passos[M.i].alvo, (cc[M.i] || 0) + (a === 'mais' ? 1 : -1))); salvar() }
+  if (a === 'timer') { M.fimTs = Date.now() + passos[M.i].min * 60000; sino('inicio') }
+  if (a === 'mais' || a === 'menos') { const cc = D.campos[M.r]; cc[M.i] = Math.max(0, Math.min(passos[M.i].alvo, (cc[M.i] || 0) + (a === 'mais' ? 1 : -1))); salvar() }
   if (a === 'copiar') {
-    const txt = R.passos.map((p, i) => p.t === 'campo' ? `## ${p.rotulo}\n${D.campos[M.r][i] || ''}` : '').filter(Boolean).join('\n\n');
+    const txt = passos.map((p, i) => p.t === 'campo' ? `## ${p.rotulo}\n${D.campos[M.r][i] || ''}` : '').filter(Boolean).join('\n\n');
     navigator.clipboard.writeText(txt).then(() => toast('Copiado.'), () => prompt('Copie:', txt));
   }
   if (a === 'completo' || a === 'minimo') {
     let v = a;
     // Rotina com contador: completa só se bateu o alvo.
-    R.passos.forEach((p, i) => { if (p.t === 'contador' && v === 'completo' && (D.campos[M.r][i] || 0) < p.alvo) v = 'minimo' });
+    passos.forEach((p, i) => { if (p.t === 'contador' && v === 'completo' && (D.campos[M.r][i] || 0) < p.alvo) v = 'minimo' });
     D.habitos[M.r] = v; salvar(); agendarAncora(); return fecharModal();
   }
   renderModal();

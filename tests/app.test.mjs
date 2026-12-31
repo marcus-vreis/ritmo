@@ -253,3 +253,42 @@ test('importar um backup volta a salvar quando o estado.json estava com problema
   assert.equal(app.$('#aviso').innerHTML, '');
   assert.deepEqual(JSON.parse(app.arquivos['estado.json']).tarefas.map(t => t.texto), ['do backup']);
 });
+
+test('fechamento.rotina que não existe é apontada como erro do config', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: configCom([], { fechamento: { rotina: 'revisão' } }) });
+  assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro.*fechamento: rotina &quot;revisão&quot; não existe/);
+  app.irPara('fechamento');
+  assert.match(app.$('#fechamento').innerHTML, /Fechar o dia/);
+});
+
+test('rotina sem passos abre e pode ser concluída', async () => {
+  for (const passos of [[], undefined]) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([], { rotinas: { agua: { nome: 'Água', minimo: 'Um gole.', passos } } }) });
+    assert.equal(app.$('#aviso').innerHTML, '');
+    await app.clicar('data-act="abrirRotina" data-r="agua"');
+    assert.match(app.$('#modal').innerHTML, /Água.*Um gole\..*data-m="completo"/s);
+    assert.doesNotMatch(app.$('#modal').innerHTML, /data-m="prox"/);
+    app.clicarModal('completo');
+    assert.equal(app.ver('dia(hoje()).habitos.agua'), 'completo');
+  }
+});
+
+test('presets vazio usa as durações padrão', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: {} }) });
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(await pausas(app, 1), [5]);
+});
+
+test('preset sem foco ou sem pausa em minutos é apontado como erro do config', async () => {
+  for (const valor of [[], [25], [0, 5], ['x', 5], [25, 'x'], [25, 5, 'x'], null, 25]) {
+    const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: { '25/5': [25, 5, 15], curto: valor } }) });
+    assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro.*presets\.curto: use \[foco, pausa, pausa longa\] em minutos/, JSON.stringify(valor));
+    assert.deepEqual(await pausas(app, 1), [5]);
+  }
+});
+
+test('durações escritas como texto continuam aceitas', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: { '25/5': ['25', '5', '15'] } }) });
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(await pausas(app, 4), [5, 5, 5, 15]);
+});
