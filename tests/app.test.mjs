@@ -696,3 +696,9 @@ test('texto guardado onde hoje há um contador conta como zero e não vira marca
   cheio.clicarModal('completo');
   assert.equal(cheio.ver('dia(hoje()).habitos.oracao'), 'completo');
 });
+
+test('fase desconhecida do timer não vira marcação no Foco', async () => {
+  // Pausado, ou com o fim no futuro, o timer de fase estranha não é descartado pelo primeiro tique.
+  for (const extra of [{ pausado: true, restante: 60000 }, { pausado: false }])
+    await naoViraMarcacao(async fase => telas(await abrir({ agora: TERCA_10H, estado: { timer: { ...FOCO_ATE_10H25, ...extra, fase } } }), 'foco', 'hoje'));
+});

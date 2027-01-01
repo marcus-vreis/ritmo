@@ -445,7 +445,7 @@ function renderFoco() {
     </div></div>`;
   } else {
     palco = `<div class="cartao"><div class="foco-palco">
-      <div class="anel ${T.fase}"><svg viewBox="0 0 300 300"><circle class="fundo" cx="150" cy="150" r="140"/><circle class="frente" data-vivo="anel" cx="150" cy="150" r="140" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC * (1 - restante() / T.duracaoMs)}"/></svg>
+      <div class="anel ${esc(T.fase)}"><svg viewBox="0 0 300 300"><circle class="fundo" cx="150" cy="150" r="140"/><circle class="frente" data-vivo="anel" cx="150" cy="150" r="140" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC * (1 - restante() / T.duracaoMs)}"/></svg>
         <div class="centro"><div class="tempo-g" data-vivo="timer">${mmss(restante())}</div><div class="fase">${T.fase === 'foco' ? 'foco' : 'pausa'}${T.pausado ? ' · pausado' : ''}</div></div></div>
       ${T.fase === 'foco' ? `<div class="intencao"><b>${esc(T.tarefa)}</b><span>1º passo: ${esc(T.passo)}</span></div>` : '<div class="intencao"><span>Levante, beba água, olhe para longe.</span></div>'}
       <div class="linha">${T.fase === 'foco' ? `<button class="btn" data-act="pausar">${T.pausado ? 'Retomar' : 'Pausar'}</button>` : ''}
