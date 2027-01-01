@@ -11,6 +11,22 @@ const ERRO_NAO_UTF8 = ler('../src-tauri/src/lib.rs').match(/const ERRO_NAO_UTF8:
 
 const desescapar = s => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e]));
 
+/** Separa um HTML como o navegador faria: as tags, com os nomes dos atributos, e os valores
+    (atributos e textos) já sem escape. Um valor que escape do lugar dele muda a lista de tags. */
+export function lerHtml(html) {
+  const tags = [], valores = [];
+  let fim = 0;
+  const texto = ate => { if (ate > fim) valores.push(desescapar(html.slice(fim, ate))) };
+  for (const m of html.matchAll(/<(\/?[a-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^"'>])*)>/gi)) {
+    texto(m.index); fim = m.index + m[0].length;
+    const atributos = [...m[2].matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)];
+    tags.push([m[1], ...atributos.map(a => a[1])].join(' '));
+    for (const [, , aspas, apostrofos, solto] of atributos) valores.push(desescapar(aspas ?? apostrofos ?? solto ?? ''));
+  }
+  texto(html.length);
+  return { tags, valores };
+}
+
 const ehCru = v => v === null || typeof v === 'string' || v instanceof Error || v instanceof Uint8Array;
 
 function elemento() {

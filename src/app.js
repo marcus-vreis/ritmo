@@ -276,13 +276,13 @@ function renderHoje() {
   const lista = tarefas.map(t => {
     const decidir = t.migracoes >= 3 && !t.feito;
     return `<div class="tarefa ${t.feito ? 'feito' : ''}">
-      <button class="caixa ${t.feito ? 'on' : ''}" data-act="feito" data-id="${t.id}" aria-label="feito"></button>
-      <button class="estrela ${t.top ? 'on' : ''}" data-act="top" data-id="${t.id}" title="Prioridade do dia">★</button>
+      <button class="caixa ${t.feito ? 'on' : ''}" data-act="feito" data-id="${esc(t.id)}" aria-label="feito"></button>
+      <button class="estrela ${t.top ? 'on' : ''}" data-act="top" data-id="${esc(t.id)}" title="Prioridade do dia">★</button>
       <div class="txt">${esc(t.texto)} <span class="ponto" style="background:${cor(t.ctx)};width:7px;height:7px;margin-left:2px"></span>
-        ${decidir ? `<div><span class="adiada">Adiada ${t.migracoes}×. Decida:</span><div class="decidir">
-          <button class="btn peq" data-act="focarTarefa" data-id="${t.id}">Focar agora</button><button class="btn peq" data-act="quebrar" data-id="${t.id}">Quebrar</button><button class="btn peq" data-act="descartar" data-id="${t.id}">Descartar</button></div></div>`
-        : t.migracoes ? `<span class="muted peq">· adiada ${t.migracoes}×</span>` : ''}</div>
-      ${decidir || t.feito ? '' : `<button class="btn peq fantasma" data-act="focarTarefa" data-id="${t.id}" title="Focar nesta tarefa">▶</button>`}
+        ${decidir ? `<div><span class="adiada">Adiada ${esc(t.migracoes)}×. Decida:</span><div class="decidir">
+          <button class="btn peq" data-act="focarTarefa" data-id="${esc(t.id)}">Focar agora</button><button class="btn peq" data-act="quebrar" data-id="${esc(t.id)}">Quebrar</button><button class="btn peq" data-act="descartar" data-id="${esc(t.id)}">Descartar</button></div></div>`
+        : t.migracoes ? `<span class="muted peq">· adiada ${esc(t.migracoes)}×</span>` : ''}</div>
+      ${decidir || t.feito ? '' : `<button class="btn peq fantasma" data-act="focarTarefa" data-id="${esc(t.id)}" title="Focar nesta tarefa">▶</button>`}
     </div>`;
   }).join('') || '<div class="vazio">Nada por aqui. O que faz o dia valer?</div>';
 
@@ -530,7 +530,7 @@ function renderFechamento() {
         <button class="btn pri" style="margin-top:6px">Fechar o dia</button></form></div>
     </div><div>
       <div class="cartao"><h2>Pendências de hoje <span class="extra muted">${pend.length}</span></h2>
-        ${pend.map(t => `<div class="tarefa"><span class="ponto" style="background:${cor(t.ctx)}"></span><div class="txt">${esc(t.texto)}${t.migracoes ? ` <span class="peq muted">· adiada ${t.migracoes}×</span>` : ''}</div><button class="btn peq fantasma" data-act="descartar" data-id="${t.id}">descartar</button></div>`).join('') || '<div class="vazio">Nada pendente.</div>'}
+        ${pend.map(t => `<div class="tarefa"><span class="ponto" style="background:${cor(t.ctx)}"></span><div class="txt">${esc(t.texto)}${t.migracoes ? ` <span class="peq muted">· adiada ${esc(t.migracoes)}×</span>` : ''}</div><button class="btn peq fantasma" data-act="descartar" data-id="${esc(t.id)}">descartar</button></div>`).join('') || '<div class="vazio">Nada pendente.</div>'}
         ${pend.length ? '<p class="peq muted" style="margin-bottom:0">O que você não descartar passa sozinho para amanhã.</p>' : ''}</div>
       <div class="cartao"><h2>Anotado durante o foco <span class="extra muted">${S.inbox.length}</span></h2>
         ${S.inbox.map((x, i) => `<div class="tarefa"><div class="txt">${esc(x.texto)}</div><button class="btn peq" data-act="inboxTarefa" data-i="${i}">→ amanhã</button><button class="btn peq fantasma" data-act="inboxDel" data-i="${i}">apagar</button></div>`).join('') || '<div class="vazio">Vazio.</div>'}</div>

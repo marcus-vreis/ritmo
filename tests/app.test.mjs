@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { abrir, configCom, EXEMPLO } from './arnes.mjs';
+import { abrir, configCom, EXEMPLO, lerHtml } from './arnes.mjs';
 
 const TERCA_10H = '2026-12-29T10:00:00';
 const SEM_SOM = { ultimo: { som: 'nenhum' } };
@@ -626,4 +626,36 @@ test('eventos de lazer e blocos da semana nas mesmas posições não se confunde
     assert.deepEqual(todos.filter(t => /✓$/.test(botaoLazer(app, t))), [marcado]);
     assert.equal(lazerDaSemana(app), '1');
   }
+});
+
+// Fecha atributo com qualquer aspa, abre um elemento e traz uma entidade que tem de aparecer como foi escrita.
+const HOSTIL = `"'><i data-x=1>&lt;b`;
+const INOFENSIVO = 'inofensivo';
+/** Com o valor hostil, o HTML tem as mesmas tags e atributos que com um inofensivo, e o valor aparece literal. */
+async function naoViraMarcacao(montar) {
+  const bom = lerHtml(await montar(INOFENSIVO)), hostil = lerHtml(await montar(HOSTIL));
+  assert.ok(bom.valores.some(v => v.includes(INOFENSIVO)), 'o valor não chegou à tela');
+  assert.deepEqual(hostil.tags, bom.tags);
+  assert.deepEqual(hostil.valores, bom.valores.map(v => v.replaceAll(INOFENSIVO, () => HOSTIL)));
+}
+/** HTML de cada aba, na ordem pedida. */
+const telas = (app, ...abas) => abas.map(aba => { app.irPara(aba); return app.$('#' + aba).innerHTML }).join('');
+
+test('id de tarefa não vira marcação, e os botões continuam achando a tarefa', async () => {
+  const abrirCom = id => abrir({ agora: TERCA_10H, config: configCom([]), estado: { tarefas: [
+    tarefa('nova', '2026-12-29', { id: `${id}-a` }), tarefa('adiada', '2026-12-29', { id: `${id}-b`, migracoes: 3 }),
+  ] } });
+  await naoViraMarcacao(async id => telas(await abrirCom(id), 'hoje', 'fechamento'));
+
+  const app = await abrirCom(HOSTIL);
+  const botoes = app.$('#hoje').innerHTML.match(/<button class="caixa[^>]*data-act="feito"[^>]*>/g);
+  await app.clicar(botoes[1]);
+  assert.deepEqual(app.ver('S.tarefas.map(t => t.feito)'), [false, true]);
+});
+
+test('contagem de adiamentos que a migração transforma em texto não vira marcação', async () => {
+  // Com o dia numa lista a tarefa não é conferida na carga, mas a comparação de datas a traz para hoje.
+  await naoViraMarcacao(async migracoes => telas(await abrir({
+    agora: TERCA_10H, config: configCom([]), estado: { tarefas: [tarefa('antiga', ['2026-12-01'], { migracoes })] },
+  }), 'hoje', 'fechamento'));
 });
