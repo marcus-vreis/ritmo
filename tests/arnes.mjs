@@ -6,6 +6,8 @@ import vm from 'node:vm';
 const ler = nome => readFileSync(new URL(`../src/${nome}`, import.meta.url), 'utf8');
 const APP = ler('app.js'), HTML = ler('index.html');
 export const EXEMPLO = ler('config.exemplo.json');
+// O app reconhece este erro pelo texto: sai do próprio lib.rs, para os dois lados não se separarem.
+const ERRO_NAO_UTF8 = ler('../src-tauri/src/lib.rs').match(/const ERRO_NAO_UTF8: &str = "([^"]+)"/)[1];
 
 const desescapar = s => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e]));
 
@@ -21,13 +23,15 @@ function elemento() {
   };
 }
 
-/** AudioContext de mentira: `tocando` guarda as fontes que começaram e ainda não pararam. */
+/** AudioContext de mentira: `tocando` guarda as fontes que começaram e ainda não pararam.
+    Fechado, não toca mais nada; o de verdade só fica mudo, este lança para o teste ver. */
 function audioFalso(tocando) {
   const param = () => ({ value: 0, setValueAtTime() { }, exponentialRampToValueAtTime() { } });
   return class {
     state = 'running'; sampleRate = 10; currentTime = 0; destination = {}; fontes = new Set();
     no(extra) { return { connect: destino => destino, gain: param(), frequency: param(), ...extra } }
     fonte(tipo) {
+      if (this.state === 'closed') throw new Error('AudioContext fechado');
       return this.no({
         start: () => { tocando.add(tipo); this.fontes.add(tipo) },
         stop(quando) { if (quando === undefined) tocando.delete(tipo) }, // com hora marcada, ainda está tocando
@@ -38,15 +42,16 @@ function audioFalso(tocando) {
     createOscillator() { return this.fonte('sino') }
     createBufferSource() { return this.fonte('ruido') }
     createBuffer(_, n) { const d = new Float32Array(n); return { getChannelData: () => d } }
-    async close() { for (const f of this.fontes) tocando.delete(f) }
+    async close() { this.state = 'closed'; for (const f of this.fontes) tocando.delete(f) }
   };
 }
 
 /** Abre o app em `agora` (ex.: '2026-12-29T10:00:00', hora local) com os arquivos dados.
     `estado` em texto ou em bytes vai como está para o estado.json; um Error faz a leitura e a cópia dele falharem.
     `recusar(nome)` diz quais arquivos não podem ser gravados. `copiaExistente` é o nome que o Rust
-    devolve quando já há uma cópia igual do estado.json. */
-export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = () => false, copiaExistente = null }) {
+    devolve quando já há uma cópia igual do estado.json. `falhaLeitura` diz, por arquivo, o erro com que só a
+    leitura dele falha: como no Windows, um arquivo preso pode ser liberado antes da cópia. */
+export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = () => false, copiaExistente = null, falhaLeitura = {} }) {
   let relogio = new Date(agora).getTime(), tique;
   const arquivos = { 'config.json': config, 'estado.json': ehCru(estado) ? estado : JSON.stringify(estado) };
   const alarmes = {}, eventos = {}, alertas = [], tocando = new Set(), els = new Map(), doc = elemento();
@@ -62,9 +67,10 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
 
   const comandos = {
     ler_arquivo({ nome }) {
+      if (falhaLeitura[nome]) throw falhaLeitura[nome];
       const a = arquivos[nome];
       if (a instanceof Error) throw a;
-      if (a instanceof Uint8Array) throw 'o arquivo não é um texto UTF-8 válido'; // o lib.rs rejeita com texto, não com Error
+      if (a instanceof Uint8Array) throw ERRO_NAO_UTF8; // o lib.rs rejeita com texto, não com Error
       return a ?? null;
     },
     // A cópia byte a byte é testada no lib.rs; aqui só importa o contrato: recebe a data e devolve o nome.

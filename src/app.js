@@ -95,13 +95,14 @@ function validarConfig(c) {
 const exemplo = async () => (await fetch('config.exemplo.json')).text();
 
 async function carregarConfig() {
-  let txt = await ponte.ler('config.json');
-  if (!txt) { txt = await exemplo(); await ponte.salvar('config.json', txt) }
-  txt = txt.replace(/^\uFEFF/, ''); // editores do Windows podem gravar UTF-8 com BOM, que o JSON.parse recusa
-  try { CONFIG = validarConfig(JSON.parse(txt)); avisar('config', '') }
-  catch (e) {
+  try {
+    let txt = await ponte.ler('config.json');
+    if (!txt) { txt = await exemplo(); await ponte.salvar('config.json', txt) }
+    txt = txt.replace(/^\uFEFF/, ''); // editores do Windows podem gravar UTF-8 com BOM, que o JSON.parse recusa
+    CONFIG = validarConfig(JSON.parse(txt)); avisar('config', '');
+  } catch (e) { // o Rust rejeita com texto, não com Error
     CONFIG = validarConfig(JSON.parse(await exemplo()));
-    avisar('config', `<b>Seu config.json tem um erro</b>, usando o exemplo por enquanto: ${esc(e.message)}`);
+    avisar('config', `<b>Seu config.json tem um erro</b>, usando o exemplo por enquanto: ${esc(e.message ?? e)}`);
   }
 }
 
@@ -134,6 +135,8 @@ function conferirItens(e) {
     for (const campo of ['inicioMs', 'fimMs']) exigir(ehNumero(c[campo]), `ciclosGpu[${i}].${campo}`, 'um número');
     exigir(Array.isArray(c.processos), `ciclosGpu[${i}].processos`, 'uma lista');
   });
+  // A faixa do controle em Foco. Outro valor faz o WebAudio lançar ou estourar o som.
+  exigir(e.volume === undefined || (Number.isFinite(e.volume) && e.volume >= 0 && e.volume <= 1), 'volume', 'um número de 0 a 1');
   const T = e.timer;
   if (T && ['foco', 'pausa', 'registro'].includes(T.fase)) { // outra coisa o primeiro tique descarta
     exigir(ehNumero(T.duracaoMs), 'timer.duracaoMs', 'um número');
@@ -141,6 +144,8 @@ function conferirItens(e) {
     if (T.fase !== 'registro' && T.pausado) exigir(ehNumero(T.restante), 'timer.restante', 'um número');
   }
 }
+// O formato que idYoutube devolve. O id entra no HTML e no endereço do vídeo.
+const ehIdYoutube = v => typeof v === 'string' && /^[\w-]{11}$/.test(v);
 // Lê o texto de um estado.json ou de um backup; lança se não for um estado do ritmo.
 function interpretarEstado(txt) {
   const e = JSON.parse(txt.replace(/^\uFEFF/, ''));
@@ -151,6 +156,7 @@ function interpretarEstado(txt) {
     if (ehObjeto(padrao) && !ehObjeto(e[campo])) throw new Error(`"${campo}" não é um objeto`);
   }
   conferirItens(e);
+  if (e.youtube) e.youtube = e.youtube.filter(ehIdYoutube); // outra coisa não toca nada: sai da lista sem recusar o resto
   return e;
 }
 // O app sempre exporta estes três campos; sem eles, o JSON é de outra coisa.
@@ -160,13 +166,20 @@ function interpretarBackup(txt) {
   if (faltam.length) throw new Error(`não é um backup do ritmo (falta ${faltam.map(c => `"${c}"`).join(', ')})`);
   return e;
 }
-let estadoTravado = false; // há um estado.json com problema e sem cópia: não salvar por cima
+let estadoTravado = false; // há um estado.json que não deu para ler ou copiar: não salvar por cima
+const ERRO_NAO_UTF8 = 'o arquivo não é um texto UTF-8 válido'; // o mesmo texto do lib.rs
 async function carregarEstado() {
-  let e = null;
-  try {
-    const txt = await ponte.ler('estado.json');
-    if (txt !== null) e = interpretarEstado(txt);
-  } catch (erro) { await preservarEstado(erro) }
+  let txt = null, e = null;
+  try { txt = await ponte.ler('estado.json') }
+  catch (erro) {
+    if (erro === ERRO_NAO_UTF8) await preservarEstado(erro);
+    else { // arquivo preso por outro programa, erro de disco: o conteúdo pode estar bom
+      estadoTravado = true;
+      avisar('estado', `<b>Não consegui ler seu estado.json</b>, então nada será salvo por enquanto: ${esc(erro.message ?? erro)}`);
+    }
+  }
+  try { if (txt !== null) e = interpretarEstado(txt) }
+  catch (erro) { await preservarEstado(erro) }
   S = Object.assign(PADRAO(), e);
 }
 // Guarda o arquivo original em outro antes que o próximo salvar() o substitua.
@@ -325,12 +338,12 @@ function iniciarRuido(tipo) {
   ruido = { src, g };
 }
 function pararRuido() { if (ruido) { try { ruido.src.stop() } catch { } ruido = null } }
-function idYoutube(s) { s = String(s).trim(); const m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([\w-]{11})/); return m ? m[1] : (/^[\w-]{11}$/.test(s) ? s : null) }
+function idYoutube(s) { s = String(s).trim(); const m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([\w-]{11})/); return m ? m[1] : (ehIdYoutube(s) ? s : null) }
 function iniciarSom(som) {
   pararSom();
   if (som === 'marrom' || som === 'chuva') iniciarRuido(som);
   if (som === 'youtube' && S.youtube.length) {
-    const id = S.youtube[Math.floor(Math.random() * S.youtube.length)];
+    const id = esc(S.youtube[Math.floor(Math.random() * S.youtube.length)]);
     $('#yt').innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&loop=1&playlist=${id}&rel=0" allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
     $('#yt').classList.add('ativo');
   }
@@ -645,7 +658,7 @@ function renderAjustes() {
       <div class="cartao"><h2>YouTube no foco</h2>
         <p class="peq muted" style="margin-top:0">Cole links de vídeos longos de música ou ambiente. O app sorteia um a cada bloco e toca num cantinho, sem abrir o site.</p>
         <form id="formYt" class="linha" style="flex-wrap:nowrap"><input id="ytUrl" placeholder="https://www.youtube.com/watch?v=…"><button class="btn">Adicionar</button></form>
-        ${S.youtube.map((id, i) => `<div class="tarefa"><div class="txt peq">${id}</div><button class="btn peq fantasma" data-act="ytDel" data-i="${i}">remover</button></div>`).join('')}
+        ${S.youtube.map((id, i) => `<div class="tarefa"><div class="txt peq">${esc(id)}</div><button class="btn peq fantasma" data-act="ytDel" data-i="${i}">remover</button></div>`).join('')}
       </div>
       <div class="cartao"><h2>Backup</h2>
         <div class="linha"><button class="btn" data-act="exportar">Exportar dados</button><label class="btn">Importar dados<input type="file" id="impEstado" accept=".json" hidden></label></div></div>

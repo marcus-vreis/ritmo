@@ -4,6 +4,8 @@ import { abrir, configCom, EXEMPLO } from './arnes.mjs';
 
 const TERCA_10H = '2026-12-29T10:00:00';
 const SEM_SOM = { ultimo: { som: 'nenhum' } };
+// Mensagem do Windows, como o lib.rs a repassa.
+const ARQUIVO_PRESO = 'O arquivo já está sendo usado por outro processo. (os error 32)';
 
 test('o config de exemplo abre e mostra o bloco atual e o seguinte', async () => {
   const app = await abrir({ agora: TERCA_10H });
@@ -129,6 +131,32 @@ test('config.json malformado continua avisando e usando o exemplo', async () => 
   assert.equal(app.arquivos['config.json'], '{ "semana": ');
 });
 
+test('config.json que não dá para ler avisa o motivo e usa o exemplo, sem mexer no arquivo', async () => {
+  const ansi = Uint8Array.from([0x7b, 0x22, 0xe3, 0x22, 0x7d]); // {"ã"} gravado em ANSI
+  const casos = [
+    [{ config: ansi }, /não é um texto UTF-8 válido/],
+    [{ config: configCom([ALMOCO]), falhaLeitura: { 'config.json': ARQUIVO_PRESO } }, /\(os error 32\)/],
+  ];
+  for (const [opcoes, motivo] of casos) {
+    const app = await abrir({ agora: TERCA_10H, ...opcoes });
+    assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro/);
+    assert.match(app.$('#aviso').innerHTML, motivo);
+    assert.match(app.$('#hoje').innerHTML, /Trabalho profundo/);
+    assert.equal(app.arquivos['config.json'], opcoes.config);
+  }
+
+  // O mesmo ao recarregar; corrigido o arquivo, o aviso some.
+  const app = await abrir({ agora: TERCA_10H, config: configCom([ALMOCO]) });
+  app.arquivos['config.json'] = ansi;
+  await app.clicar('data-act="recarregar"');
+  assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro.*UTF-8/);
+  assert.equal(app.arquivos['config.json'], ansi);
+  app.arquivos['config.json'] = configCom([ALMOCO]);
+  await app.clicar('data-act="recarregar"');
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(app.ver('blocosDe(hoje()).map(x => x.titulo)'), ['Almoço']);
+});
+
 test('sem o preset 25/5 no config, o foco começa com o primeiro que existir', async () => {
   const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: { '40/8': [40, 8, 20] } }) });
   app.irPara('foco');
@@ -218,6 +246,19 @@ test('estado.json que não dá para ler não é sobrescrito', async () => {
   assert.equal(app.arquivos['estado.json'], erro);
 });
 
+test('falha ao ler o estado.json não é tratada como arquivo corrompido, mesmo que a cópia desse certo', async () => {
+  const original = JSON.stringify(backup({ tarefas: [tarefa('antiga', '2026-12-29')] }));
+  const app = await abrir({ agora: TERCA_10H, estado: original, falhaLeitura: { 'estado.json': ARQUIVO_PRESO } });
+  const aviso = app.$('#aviso').innerHTML;
+  assert.match(aviso, /Não consegui ler seu estado\.json.*nada será salvo.*\(os error 32\)/);
+  assert.doesNotMatch(aviso, /tem um erro|começando do zero/);
+  assert.deepEqual(copias(app), []);
+
+  anotar(app, 'nova');
+  app.avancar(24 * 60); // a virada do dia também salva
+  assert.equal(app.arquivos['estado.json'], original);
+});
+
 test('recarregar o config não apaga o aviso do estado.json', async () => {
   const app = await abrir({ agora: TERCA_10H, estado: '{', config: '{' });
   assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro.*Seu estado\.json tem um erro/);
@@ -302,7 +343,7 @@ test('importar dados para o som que estiver tocando', async () => {
     assert.deepEqual(tocando(), antes);
 
     app.responder(true);
-    await app.escolherArquivo('#impEstado', JSON.stringify(backup()));
+    await app.escolherArquivo('#impEstado', JSON.stringify(backup({ youtube: ['bbbbbbbbbbb'] })));
     assert.deepEqual(tocando(), []);
     assert.equal(app.ver('S.timer'), null);
 
@@ -310,12 +351,17 @@ test('importar dados para o som que estiver tocando', async () => {
     app.irPara('foco');
     app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
     app.enviar('#formFoco');
-    assert.ok(tocando().includes('sino'));
+    assert.deepEqual(tocando(), antes);
   }
 });
 
 const DIA = { habitos: {}, campos: {}, lazer: {}, checklist: {}, fechado: false };
 const diaCom = extra => ({ dias: { '2026-12-29': { ...DIA, ...extra } } });
+const comecarFoco = app => {
+  app.irPara('foco');
+  app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+  app.enviar('#formFoco');
+};
 const SESSAO = { dia: '2026-12-29', ini: 0, minutos: 25, ctx: 'vida', tarefa: 'escrever', passo: 'abrir', resultado: 'ok' };
 const CICLO = { inicioMs: 0, fimMs: 1, processos: [] };
 const sem = (objeto, campo) => { const o = { ...objeto }; delete o[campo]; return o };
@@ -337,6 +383,7 @@ const QUEBRAM = [
   [{ ciclosGpu: [CICLO, sem(CICLO, 'inicioMs')] }, '"ciclosGpu[1].inicioMs" não é um número'],
   [{ ciclosGpu: [sem(CICLO, 'fimMs')] }, '"ciclosGpu[0].fimMs" não é um número'],
   ...[undefined, null, 'x'].map(processos => [{ ciclosGpu: [{ ...CICLO, processos }] }, '"ciclosGpu[0].processos" não é uma lista']),
+  ...['0.4', 'alto', null, true, [], -0.1, 1.5].map(volume => [{ volume }, '"volume" não é um número de 0 a 1']),
   [{ timer: sem(FOCO_ATE_10H25, 'iniTs') }, '"timer.iniTs" não é um número'],
   [{ timer: { ...FOCO_ATE_10H25, duracaoMs: 'x' } }, '"timer.duracaoMs" não é um número'],
   [{ timer: { ...FOCO_ATE_10H25, pausado: true } }, '"timer.restante" não é um número'],
@@ -394,6 +441,59 @@ test('o que é estranho mas não quebra continua aceito', async () => {
     await app.escolherArquivo('#impEstado', JSON.stringify(backup(extra)));
     assert.deepEqual(app.alertas, [], JSON.stringify(extra));
   }
+});
+
+test('id do YouTube que o app não geraria não vira marcação nem endereço', async () => {
+  const bom = 'aB3_-x9ZkQ0';
+  const hostis = ['"><img src=x onerror=alert(1)>', '" onload="alert(1)', "'><b>", `${bom}"`, `${bom}?x=`, '../../watch', '//exemplo.test/', `${bom}\n`, 'curto', '', 5, null, [bom], { id: bom }];
+  const conferir = app => {
+    assert.equal(app.$('#aviso').innerHTML, '');
+    assert.deepEqual(app.ver('S.youtube'), [bom]);
+    app.irPara('ajustes');
+    const lista = app.$('#ajustes').innerHTML.match(/<form id="formYt".*?<\/form>(.*?)<h2>Backup/s)[1];
+    assert.equal(lista.match(/data-act="ytDel"/g).length, 1);
+    assert.doesNotMatch(lista, /<img|<b>|onload|onerror|exemplo\.test/);
+  };
+  const youtube = [...hostis, bom, ...hostis];
+  conferir(await abrir({ agora: TERCA_10H, estado: { youtube } }));
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('ajustes');
+  await app.escolherArquivo('#impEstado', JSON.stringify(backup({ youtube })));
+  assert.deepEqual(app.alertas, []);
+  conferir(app);
+
+  // Só hostis: o foco começa sem vídeo.
+  for (const id of hostis) {
+    const app = await abrir({ agora: TERCA_10H, estado: { youtube: [id], ultimo: { som: 'youtube' } } });
+    comecarFoco(app);
+    assert.equal(app.$('#yt').innerHTML, '', JSON.stringify(id));
+  }
+});
+
+test('id estranho que chegue à memória sai escapado nos Ajustes e no vídeo', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: { ultimo: { som: 'youtube' } } });
+  app.ver(`S.youtube = ['"><img src=x>']`);
+  app.irPara('ajustes');
+  assert.match(app.$('#ajustes').innerHTML, /&quot;&gt;&lt;img src=x&gt;/);
+  comecarFoco(app);
+  assert.match(app.$('#yt').innerHTML, /^<iframe src="[^"<>]*" allow="[^"<>]*" referrerpolicy="[^"<>]*"><\/iframe>$/);
+});
+
+test('o vídeo sorteado é o da lista', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: { youtube: ['aB3_-x9ZkQ0'], ultimo: { som: 'youtube' } } });
+  comecarFoco(app);
+  assert.match(app.$('#yt').innerHTML, /src="https:\/\/www\.youtube-nocookie\.com\/embed\/aB3_-x9ZkQ0\?autoplay=1&(amp;)?loop=1&(amp;)?playlist=aB3_-x9ZkQ0&/);
+});
+
+test('volume nos extremos do controle é aceito, e sem volume vale o padrão', async () => {
+  for (const [extra, esperado] of [[{ volume: 0 }, 0], [{ volume: 1 }, 1], [{}, 0.4]]) {
+    const app = await abrir({ agora: TERCA_10H, estado: extra });
+    assert.equal(app.$('#aviso').innerHTML, '');
+    assert.equal(app.ver('S.volume'), esperado);
+  }
+  // 1e999 vira Infinity no JSON.parse
+  const app = await abrir({ agora: TERCA_10H, estado: '{ "volume": 1e999 }' });
+  assert.match(app.$('#aviso').innerHTML, /volume&quot; não é um número de 0 a 1/);
 });
 
 test('importar um backup volta a salvar quando o estado.json estava com problema', async () => {

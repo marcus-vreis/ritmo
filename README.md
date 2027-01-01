@@ -39,7 +39,7 @@ npm run build    # instalador em src-tauri/target/release/bundle/nsis/
 
 ```bash
 npm test                                              # lógica da janela principal, com o runner do próprio Node
-cargo test --lib --manifest-path src-tauri/Cargo.toml  # detector de treino (Rust)
+cargo test --lib --manifest-path src-tauri/Cargo.toml  # detector de treino, leitura e cópia de segurança dos dados (Rust)
 ```
 
 `npm test` não precisa de `npm install` e não abre janela: carrega o `src/app.js` com DOM, relógio e Tauri simulados (`tests/arnes.mjs`).

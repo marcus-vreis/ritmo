@@ -23,3 +23,12 @@ jobs:
           node-version: ${{ matrix.node }}
       # Os testes só usam o runner do próprio Node: não precisa de npm ci.
       - run: npm test
+
+  # Só no Windows, que é onde o app roda: no Linux o Tauri pediria pacotes de sistema (webkit2gtk) só para compilar.
+  cargo-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Usa o Rust que já vem no runner.
+      - run: cargo test --lib --locked
+        working-directory: src-tauri
