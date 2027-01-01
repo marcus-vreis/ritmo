@@ -66,7 +66,9 @@ function avisar(arquivo, html) {
 // Fica fora da tabela o que só liga e desliga (foco, lazer, feito, fechado...) ou só é comparado: nenhum valor ali quebra.
 const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
 const ehColecao = v => typeof v === 'object' && v !== null;
-const ehTexto = v => !ehColecao(v); // número e vazio aparecem como estão
+// Um número enorme, como 1e999, é lido como Infinity: apareceria assim na tela e seria gravado de volta como null.
+const semInfinito = v => typeof v !== 'number' || Number.isFinite(v);
+const ehTexto = v => !ehColecao(v) && semInfinito(v); // número e vazio aparecem como estão
 const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
 const ehMinutos = v => ['number', 'string'].includes(typeof v) && v >= 0 && v < Infinity; // texto com número, como "20", também serve
 
@@ -87,7 +89,10 @@ const porNome = cada => ({ ok: ehColecao, erro: 'não é um objeto', cada }); //
 const lista = cada => ({ ok: Array.isArray, erro: 'não é uma lista', cada });
 const textos = (...nomes) => Object.fromEntries(nomes.map(n => [n, TEXTO]));
 // Um número finito pode não caber na data que sai dele. `cabe` faz a conta que o app faria; o limite é só o do Date do JavaScript.
-const emData = (f, cabe) => v => f.ok(v) && (v ?? null) !== null && !cabe(v) ? { ok: () => false, erro: 'não cabe em uma data: número fora do limite' } : f;
+const naConta = (f, cabe, erro) => v => f.ok(v) && (v ?? null) !== null && !cabe(v) ? { ok: () => false, erro } : f;
+const emData = (f, cabe) => naConta(f, cabe, 'não cabe em uma data: número fora do limite');
+// O anel divide o que falta pela duração. O fim e o agora cabem em um Date, então o que falta não passa de duas vezes o maior instante.
+const noAnel = (f, duracoes) => naConta(f, v => duracoes(v).every(ms => !(ms > 0) || Number.isFinite(CIRC * (2 * 8.64e15 / ms))), 'não cabe na conta do anel: número fora do limite');
 const ehInstante = ms => !Number.isNaN(new Date(ms).getTime());
 const terminaEmData = ms => ehInstante(Date.now() + ms);
 const QUALQUER = { ok: () => true };
@@ -115,10 +120,12 @@ const TEXTOS_DO_PASSO = textos('titulo', 'corpo', 'dica', 'rotulo', 'prefixoTare
 const PASSO = p => objeto({ ...TEXTOS_DO_PASSO, ...CAMPOS_DO_PASSO.get(p?.t)?.(p) });
 const BLOCO = { ini: HORARIO, fim: HORARIO, ctx: { ok: v => ehTexto(v) && v !== undefined, erro: 'use o nome de um contexto' }, ...textos('titulo', 'rotina') };
 const DATA = { ok: v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v), erro: 'use uma data AAAA-MM-DD' };
-const PRESET = emData({ // a pausa longa é opcional
+const TRIO = { // a pausa longa é opcional
   ok: p => Array.isArray(p) && ehMinutos(p[0]) && p[0] > 0 && ehMinutos(p[1] === null ? 0 : p[1]) && ehMinutos(p[2] ?? 0),
   erro: 'use [foco, pausa, pausa longa] em minutos',
-}, p => p.slice(0, 3).every(min => terminaEmData(min * 60000)));
+};
+const msDe = p => p.slice(0, 3).map(min => min * 60000);
+const PRESET = p => emData(noAnel(TRIO, msDe)(p), x => msDe(x).every(terminaEmData))(p);
 const FORMA_CONFIG = objeto({
   contextos: porNome(objeto(textos('nome', 'metaHoras', 'metaBlocos'))), // a cor é com descartarCores()
   presets: opcional(porNome(PRESET)),
@@ -134,13 +141,13 @@ const FASES = ['foco', 'pausa', 'registro'];
 // O que chaveDe() escreve. Só a forma: se a data existe no calendário não é conferido.
 // "NaN-NaN-NaN" saía de um passo com tarefaEmDias que não era número; a tarefa nunca aparece, mas recusar custaria o estado inteiro.
 const DIA_GRAVADO = /^(\d{4,}-\d\d-\d\d|NaN-NaN-NaN)$/;
-const item = campos => ({ ok: v => v !== null, erro: 'não é um objeto', campos }); // número ou texto solto não tem campos: aparece vazio
+const item = campos => ({ ok: v => v !== null && semInfinito(v), erro: 'não é um objeto', campos }); // número ou texto solto não tem campos: aparece vazio
 // Recusa só o que quebraria uma tela, uma conta ou o que a pessoa marcasse depois. O resto passa como está.
 const DIA = {
   ...objeto({
     // Numa lista, o que é marcado por nome some ao salvar. O checklist é marcado só pela posição.
     habitos: objeto({}, { ok: v => [null, 'completo', 'minimo'].includes(v), erro: 'não é "completo" nem "minimo"' }),
-    campos: objeto({}, { ...porNome({ ok: v => v === null || ['string', 'number'].includes(typeof v), erro: 'não é um texto nem um número' }), ok: v => typeof v === 'object' }),
+    campos: objeto({}, { ...porNome({ ok: v => v === null || (['string', 'number'].includes(typeof v) && semInfinito(v)), erro: 'não é um texto nem um número' }), ok: v => typeof v === 'object' }),
     lazer: objeto(),
     checklist: porNome(QUALQUER),
   }),
@@ -161,7 +168,7 @@ const SESSOES = L => Array.isArray(L) && L.reduce((t, s) => t + (typeof s?.dia =
   ? { ok: () => false, erro: 'não tem uma soma de minutos finita' } : seHouver(lista(SESSAO));
 // O de outra fase sai em descartarTimer().
 const TIMER = T => !T || !FASES.includes(T.fase) ? QUALQUER : objeto({
-  duracaoMs: NUMERO,
+  duracaoMs: noAnel(NUMERO, ms => [ms]),
   ...(T.fase !== 'pausa' && { iniTs: INSTANTE }),
   ...(T.fase !== 'registro' && (T.pausado ? { restante: emData(NUMERO, terminaEmData) } : { fimTs: emData(seHouver(NUMERO), ehInstante) })),
   ciclo: seHouver(NUMERO), ...textos('tarefa', 'passo', 'ctx', 'preset'),

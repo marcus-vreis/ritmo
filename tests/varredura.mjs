@@ -5,7 +5,10 @@ import assert from 'node:assert/strict';
 import { abrir, abrirMini, EXEMPLO } from './arnes.mjs';
 
 const AUSENTE = Symbol('ausente'); // o campo some do arquivo
-const HOSTIS = [null, 0, 1, '', 'constructor', [], {}, { toString: 1 }, ['12:00'], -1, 1e9, 1e300, Number.MAX_VALUE, -Number.MAX_VALUE, true, AUSENTE];
+// O JSON.parse lê 1e999 como Infinity, e o JSON.stringify não o escreve: a marca vira o número no texto do arquivo.
+const ENORMES = ['__1e999__', '__-1e999__'];
+const emJson = v => JSON.stringify(v).replace(/"__(-?1e999)__"/g, '$1');
+const HOSTIS = [...ENORMES, null, 0, 1, '', 'constructor', [], {}, { toString: 1 }, ['12:00'], -1, 1e9, 1e300, Number.MAX_VALUE, -Number.MAX_VALUE, true, AUSENTE];
 export const AGORA = '2026-12-29T10:35:00'; // terça, com o bloco das 9h às 12h em andamento
 const ABAS = ['hoje', 'foco', 'semana', 'fechamento', 'sistema', 'ajustes'];
 
@@ -238,8 +241,8 @@ export async function varrer(t, raiz, montar, filtro = () => true) {
   const falhas = [], conta = { aceito: 0, recusado: 0 };
   for (const caminho of caminhos(raiz)) if (filtro(caminho)) for (const valor of HOSTIS) {
     if (valor === AUSENTE && !caminho.length) continue; // sem o arquivo: é a primeira execução
-    try { conta[await provar({ ...montar(JSON.stringify(trocar(raiz, caminho, valor)), caminho), caminho, valor })]++ }
-    catch (e) { falhas.push(`${nomeDe(caminho) || '(raiz)'} = ${valor === AUSENTE ? '(ausente)' : JSON.stringify(valor)}: ${e?.message ?? e}`) }
+    try { conta[await provar({ ...montar(emJson(trocar(raiz, caminho, valor)), caminho), caminho, valor })]++ }
+    catch (e) { falhas.push(`${nomeDe(caminho) || '(raiz)'} = ${valor === AUSENTE ? '(ausente)' : emJson(valor)}: ${e?.message ?? e}`) }
   }
   t.diagnostic(`${conta.aceito} aceitos, ${conta.recusado} apontados, ${falhas.length} falhas`);
   assert.equal(falhas.length, 0, `${falhas.length} falhas:\n${falhas.slice(0, 60).join('\n')}`);

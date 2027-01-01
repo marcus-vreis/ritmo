@@ -407,6 +407,8 @@ const QUEBRAM = [
     ...['iniTs', 'fimTs'].map(campo => [{ timer: { ...FOCO_ATE_10H25, [campo]: v } }, `"timer.${campo}" não cabe em uma data: número fora do limite`]),
     [{ timer: { ...FOCO_ATE_10H25, pausado: true, restante: v } }, '"timer.restante" não cabe em uma data: número fora do limite'],
   ]),
+  // O restante é uma duração, somada ao agora: o maior instante cabe sozinho em um Date, e como duração não.
+  [{ timer: { ...FOCO_ATE_10H25, pausado: true, restante: 8.64e15 } }, '"timer.restante" não cabe em uma data: número fora do limite'],
   [{ sessoes: [SESSAO, { ...SESSAO, minutos: 1e308 }, { ...SESSAO, minutos: 1e308 }] }, '"sessoes" não tem uma soma de minutos finita'],
 ];
 
@@ -1081,6 +1083,22 @@ test('número grande que ainda dá uma data continua aceito, sem faixa de negóc
   });
   const app = await abrir({ agora: TERCA_10H, config, estado: { sessoes: [{ ...SESSAO, minutos: 1e300 }], timer: { ...FOCO_ATE_10H25, pausado: true, restante: 1e14 }, ciclosGpu: [{ ...CICLO, fimMs: 8.64e15 }] } });
   assert.equal(app.$('#aviso').innerHTML, '');
+});
+
+test('duração positiva e minúscula, que faz a conta do anel deixar de ser finita, é apontada na carga', async () => {
+  const fora = 'não cabe na conta do anel: número fora do limite';
+  for (const duracaoMs of [5e-324, 1e-300]) for (const pausa of [{}, { pausado: true, restante: 60000 }]) {
+    const app = await abrir({ agora: TERCA_10H, estado: { timer: { ...FOCO_ATE_10H25, ...pausa, duracaoMs } } });
+    app.irPara('foco');
+    assert.doesNotMatch(app.$('#foco').innerHTML, /NaN|Infinity/, String(duracaoMs));
+    assert.ok(lerHtml(app.$('#aviso').innerHTML).valores.join('').endsWith(`"timer.duracaoMs" ${fora}`), app.$('#aviso').innerHTML);
+  }
+  // No preset é o mesmo: a duração do bloco sai dele, e o que o app grava tem de abrir depois.
+  for (const p of [[1e-300, 5], [25, 5e-324], [25, 5, '1e-300']]) {
+    const config = configCom([], { presets: { curto: p } }), app = await abrir({ agora: TERCA_10H, config });
+    const aviso = lerHtml(app.$('#aviso').innerHTML).valores.join('');
+    assert.ok(aviso.endsWith(`usando o exemplo por enquanto: presets.curto ${fora}`), aviso);
+  }
 });
 
 test('campo do config com o tipo errado é apontado pelo caminho, e o arquivo fica como está', async () => {
