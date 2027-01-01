@@ -795,3 +795,111 @@ test('sem conseguir criar o config de exemplo na primeira execução, o aviso n�
   assert.equal(app.$('#aviso').innerHTML, '');
   assert.equal(app.arquivos['config.json'], EXEMPLO);
 });
+
+/** Abre o app com um valor de `m(nome)` em cada campo de texto livre do config, do estado e do monitor,
+    passa por todas as telas e devolve o HTML de cada uma. */
+async function percorrer(m, agora, timer) {
+  const rotina = {
+    nome: m('rotina.nome'), minimo: m('rotina.minimo'), passos: [
+      { t: 'texto', titulo: m('texto.titulo'), corpo: m('texto.corpo') },
+      { t: 'timer', titulo: m('timer.titulo'), dica: m('timer.dica'), min: m('timer.min') },
+      { t: 'campo', rotulo: m('campo.rotulo'), tarefaEmDias: 1, prefixoTarefa: m('campo.prefixo'), ctxTarefa: m('campo.ctx') },
+      { t: 'contador', rotulo: m('contador.rotulo'), alvo: m('contador.alvo') },
+      { t: 'lista_do_dia', titulo: m('lista.titulo'), porDia: Array(7).fill(m('lista.nome')), listas: { [m('lista.nome')]: [m('lista.item')] } },
+      { t: 'copiar', titulo: m('copiar.titulo') },
+      { t: m('passo.t') },
+    ],
+  };
+  const config = configCom([
+    { ini: '09:00', fim: '11:00', titulo: m('foco.titulo'), ctx: m('ctx'), foco: true },
+    { ini: '12:00', fim: '13:00', titulo: m('roteiro.titulo'), ctx: m('ctx'), rotina: m('rotina') },
+    { ini: '14:00', fim: '15:00', titulo: m('lazer.titulo'), ctx: m('ctxLazer'), lazer: true },
+  ], {
+    contextos: {
+      [m('ctx')]: { nome: m('ctx.nome'), cor: m('ctx.cor'), metaHoras: m('ctx.metaHoras') },
+      [m('ctxLazer')]: { nome: m('ctxLazer.nome'), metaBlocos: m('ctxLazer.metaBlocos') },
+    },
+    rotinas: { [m('rotina')]: rotina }, habitos: [m('rotina')], fechamento: { rotina: m('rotina') },
+    presets: { [m('preset')]: [25, 5] }, checklistNoite: [m('checklist')],
+    eventos: [{ data: '2026-12-29', ini: '16:00', fim: '17:00', titulo: m('evento.titulo'), ctx: m('ctxLazer'), lazer: true }],
+  });
+  const estado = backup({
+    tarefas: [
+      tarefa(m('tarefa.texto'), '2026-12-29', { id: m('tarefa.id'), ctx: m('tarefa.ctx') }),
+      tarefa(m('adiada.texto'), '2026-12-29', { id: m('adiada.id'), migracoes: 3 }),
+      tarefa(m('migrada.texto'), ['2026-12-01'], { id: m('migrada.id'), migracoes: m('migrada.migracoes') }),
+      tarefa(m('amanha.texto'), '2026-12-30', { top: true }),
+    ],
+    sessoes: [{ ...SESSAO, ctx: m('sessao.ctx'), tarefa: m('sessao.tarefa'), passo: m('sessao.passo'), resultado: m('sessao.resultado') }],
+    inbox: [{ texto: m('inbox.texto'), ts: m('inbox.ts') }],
+    youtube: [m('youtube'), 'aB3_-x9ZkQ0'],
+    ultimo: { tarefa: m('ultimo.tarefa'), passo: m('ultimo.passo'), ctx: m('ultimo.ctx'), preset: m('ultimo.preset'), som: 'youtube' },
+    ciclosGpu: [{ ...CICLO, processos: [m('ciclo.processo')] }],
+    dias: {
+      [m('dias.chave')]: DIA,
+      '2026-12-29': {
+        habitos: { [m('rotina')]: 'minimo' }, lazer: { [m('lazer.chave')]: m('lazer.valor') }, checklist: [m('checklist.valor')], fechado: m('fechado'),
+        campos: { [m('rotina')]: { 2: m('campo.valor'), 3: m('contador.valor') } },
+      },
+    },
+    timer: timer && { ...FOCO_ATE_10H25, tarefa: m('timer.tarefa'), passo: m('timer.passo'), ctx: m('timer.ctx'), preset: m('timer.preset'), som: m('timer.som'), ...timer(m) },
+  });
+  const app = await abrir({ agora, config, estado });
+  const gpu = { nome: m('gpu.nome'), uso: 90, processos: [{ nome: m('gpu.processo'), pid: 1, vram: null }] };
+  const leitura = amostra(16e9, { ponto: m('disco.ponto'), livre: 25, total: 100 });
+  app.emitir('sistema', [{ ...leitura, gpus: [{ ...leitura.gpus[0], ...gpu }] }, false]);
+
+  const vistas = [];
+  const ver = sel => vistas.push([sel, app.$(sel).innerHTML]);
+  const abas = ['hoje', 'foco', 'semana', 'fechamento', 'sistema', 'ajustes'];
+  ver('#aviso');
+  for (const aba of abas) { app.irPara(aba); ver('#' + aba) }
+  app.irPara('fechamento');
+  await app.clicar(app.$('#fechamento').innerHTML.match(/<button[^>]*data-act="abrirRotina"[^>]*>/)[0]);
+  for (const passo of rotina.passos) {
+    ver('#modal');
+    if (passo.t === 'campo') app.$('#mCampo').value = m('campo.digitado');
+    app.clicarModal(passo === rotina.passos.at(-1) ? 'completo' : 'prox');
+  }
+  for (const aba of abas) { app.irPara(aba); ver('#' + aba) } // o que foi digitado virou tarefa
+  if (!timer) { comecarFoco(app); ver('#yt'); ver('#foco') }
+  app.emitir('sistema', [{ ...leitura, gpus: [], gpuErro: m('gpu.erro') }, false]);
+  app.irPara('sistema'); ver('#sistema');
+
+  // Um estado e um config recusados levam o nome do campo para o aviso.
+  const recusado = await abrir({ agora, config: configCom([{ ...ALMOCO, ctx: m('recusado.ctx') }]), estado: { dias: { [m('recusado.dia')]: 5 } } });
+  vistas.push(['#aviso', recusado.$('#aviso').innerHTML]);
+  return vistas;
+}
+
+test('varredura: nenhum texto livre do config ou do estado vira marcação em nenhuma tela', async () => {
+  const nomes = new Set(), vistos = new Set();
+  const hostil = nome => `"'><i data-x=${nome}>&lt;`;
+  const marcar = nome => { nomes.add(nome); return hostil(nome) };
+  const cenas = [
+    [TERCA_10H], ['2026-12-29T12:30:00'], ['2026-12-29T13:30:00'], ['2026-12-29T14:30:00'],
+    [TERCA_10H, () => ({})],
+    [TERCA_10H, () => ({ pausado: true, restante: 60000 })],
+    [TERCA_10H, () => ({ fase: 'pausa' })],
+    [TERCA_10H, () => ({ fase: 'registro' })],
+    [TERCA_10H, m => ({ fase: m('timer.fase'), pausado: m('timer.pausado'), restante: 60000 })],
+  ];
+  for (const cena of cenas) {
+    const sujas = await percorrer(marcar, ...cena), limpas = await percorrer(nome => `«${nome}»`, ...cena);
+    for (const [i, [tela, html]] of sujas.entries()) {
+      const onde = `${tela}, cena ${cenas.indexOf(cena)}`, suja = lerHtml(html), limpa = lerHtml(limpas[i][1]);
+      assert.doesNotMatch(html, /<i\b|><i data-x/, onde);
+      assert.deepEqual(suja.tags, limpa.tags, onde);
+      // Cada marcador aparece exatamente onde o texto inofensivo apareceria, como foi escrito.
+      assert.deepEqual(suja.valores, limpa.valores.map(v => v.replace(/«([\w.]+)»/g, (_, nome) => hostil(nome))), onde);
+      for (const v of suja.valores) for (const [, nome] of v.matchAll(/<i data-x=([\w.]+)>/g)) vistos.add(nome);
+    }
+  }
+  // O que não chega à tela: serve só de chave, comparação ou liga/desliga, ou foi descartado na carga.
+  // Se um campo destes passar a aparecer, ou se outro deixar de ser exercitado, esta lista acusa.
+  assert.deepEqual([...nomes].filter(n => !vistos.has(n)).sort(), [
+    'campo.ctx', 'checklist.valor', 'contador.valor', 'copiar.titulo', 'dias.chave', 'fechado', 'inbox.ts',
+    'lazer.chave', 'lazer.valor', 'passo.t', 'sessao.passo', 'tarefa.ctx', 'timer.ctx', 'timer.pausado',
+    'timer.preset', 'timer.som', 'ultimo.ctx', 'ultimo.passo', 'ultimo.preset', 'youtube',
+  ]);
+});
