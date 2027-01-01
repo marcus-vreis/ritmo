@@ -7,11 +7,13 @@ const { listen, emit } = window.__TAURI__.event;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
 const mmss = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${pad(Math.floor(s / 60))}:${pad(s % 60)}` };
+// A mesma regra de descartarCores() no app.js, que já conferiu: a cor entra no style.
+const corSegura = c => typeof c === 'string' && /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(c) ? c : '#9ca3af';
 let E = null, G = null; // G: última leitura da GPU 0
 
 const restante = T => T.pausado ? T.restante : T.fimTs - Date.now();
 const linhaBloco = (rot, b) => b
-  ? `<div class="agenda"><span class="ponto" style="background:${b.cor}"></span><span class="m">${rot}</span><span class="l">${b.ini} ${esc(b.titulo)}</span></div>`
+  ? `<div class="agenda"><span class="ponto" style="background:${corSegura(b.cor)}"></span><span class="m">${rot}</span><span class="l">${b.ini} ${esc(b.titulo)}</span></div>`
   : '';
 const linhaGpu = () => G
   ? `<div class="agenda m" data-tauri-drag-region><span class="ponto" style="background:${G.uso >= 50 ? 'var(--acento)' : 'var(--linha)'}"></span>GPU ${G.uso}% · ${(G.vramUsada / 1024 ** 3).toFixed(1)}/${(G.vramTotal / 1024 ** 3).toFixed(0)} GB${G.temperatura != null ? ` · ${G.temperatura} °C` : ''}${G.processos.length ? ` · ${esc(G.processos[0].nome)}` : ''}</div>`

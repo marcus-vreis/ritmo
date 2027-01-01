@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const ler = nome => readFileSync(new URL(`../src/${nome}`, import.meta.url), 'utf8');
-const APP = ler('app.js'), HTML = ler('index.html');
+const APP = ler('app.js'), MINI = ler('mini.js'), HTML = ler('index.html');
 export const EXEMPLO = ler('config.exemplo.json');
 // O app reconhece este erro pelo texto: sai do próprio lib.rs, para os dois lados não se separarem.
 const ERRO_NAO_UTF8 = ler('../src-tauri/src/lib.rs').match(/const ERRO_NAO_UTF8: &str = "([^"]+)"/)[1];
@@ -150,6 +150,18 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
     /** Clica num botão do roteiro guiado. */
     clicarModal(m) { clicarEm({ closest: () => ({ dataset: { m } }) }, $('#modal').ouvintes.click) },
   };
+}
+
+/** Abre o widget. `emitir('mini', estado)` entrega o que a janela principal mandaria; `html()` é o que ele desenhou. */
+export function abrirMini() {
+  const raiz = elemento(), eventos = {}, doc = { ...elemento(), getElementById: id => id === 'raiz' ? raiz : null };
+  const ctx = vm.createContext({
+    document: doc, setInterval() { },
+    __TAURI__: { core: { invoke: async () => { } }, event: { emit() { }, listen(ev, fn) { eventos[ev] = fn } } },
+  });
+  ctx.window = ctx;
+  vm.runInContext(MINI, ctx, { filename: 'mini.js' });
+  return { emitir: (ev, payload) => eventos[ev]({ payload }), html: () => raiz.innerHTML };
 }
 
 /** Config mínimo válido, com a mesma lista de blocos em todos os dias. */

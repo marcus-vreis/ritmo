@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { abrir, configCom, EXEMPLO, lerHtml } from './arnes.mjs';
+import { abrir, abrirMini, configCom, EXEMPLO, lerHtml } from './arnes.mjs';
 
 const TERCA_10H = '2026-12-29T10:00:00';
 const SEM_SOM = { ultimo: { som: 'nenhum' } };
@@ -756,8 +756,11 @@ test('contexto, rotina e preset com nome estranho continuam funcionando pelos bo
 const configComCor = cor => configCom([ALMOCO], { contextos: { vida: { nome: 'Vida', cor } } });
 const corDoAlmoco = app => { app.irPara('hoje'); return app.$('#hoje').innerHTML.match(/class="ponto" style="background:([^"]*)"><\/span><\/span>/)[1] };
 
+const CORES_BOAS = ['#3b82f6', '#3B82F6', '#abc', '#abcd', '#3b82f680'];
+const CORES_RUINS = [{ toString: 1 }, HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, true, {}, ['#3b82f6']];
+
 test('cor em hexadecimal é usada como está, e sem cor vale a padrão', async () => {
-  for (const [cor, esperada] of [...['#3b82f6', '#3B82F6', '#abc', '#abcd', '#3b82f680'].map(c => [c, c]), ...[undefined, null, ''].map(c => [c, '#9ca3af'])]) {
+  for (const [cor, esperada] of [...CORES_BOAS.map(c => [c, c]), ...[undefined, null, ''].map(c => [c, '#9ca3af'])]) {
     const app = await abrir({ agora: TERCA_10H, config: configComCor(cor) });
     assert.equal(app.$('#aviso').innerHTML, '', String(cor));
     assert.equal(corDoAlmoco(app), esperada);
@@ -765,7 +768,7 @@ test('cor em hexadecimal é usada como está, e sem cor vale a padrão', async (
 });
 
 test('cor fora do formato cai na padrão com aviso, sem perder o resto do config nem mexer no arquivo', async () => {
-  for (const cor of [{ toString: 1 }, HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, true, {}, ['#3b82f6']]) {
+  for (const cor of CORES_RUINS) {
     const config = configComCor(cor), mostrado = typeof cor === 'string' ? `"${cor}"` : JSON.stringify(cor);
     const conferir = app => {
       const { tags, valores } = lerHtml(app.$('#aviso').innerHTML);
@@ -1094,4 +1097,13 @@ test('o aviso de erro do config.json continua na tela quando não dá para volta
   assert.equal(app.alertas.length, 1);
   assert.equal(app.$('#aviso').innerHTML, aviso);
   assert.equal(app.arquivos['config.json'], '{');
+});
+
+test('o widget confere a cor de novo, com a mesma regra da janela principal', () => {
+  for (const [cor, esperada] of [...CORES_BOAS.map(c => [c, c]), ...[...CORES_RUINS, undefined, null, ''].map(c => [c, '#9ca3af'])]) {
+    const mini = abrirMini();
+    mini.emitir('mini', { timer: null, atual: null, prox: { ini: '12:00', fim: '13:00', titulo: 'Almoço', cor } });
+    assert.match(mini.html(), /12:00 Almoço/);
+    assert.equal(mini.html().match(/class="ponto" style="background:(.*?)"><\/span><span class="m">depois/s)[1], esperada, JSON.stringify(cor));
+  }
 });
