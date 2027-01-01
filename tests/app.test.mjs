@@ -914,3 +914,30 @@ test('sessão com contexto de nome herdado entra na conta da Semana', async () =
     assert.match(app.$('#semana').innerHTML, new RegExp(`</span>${ctx}: 1\\.5 h de foco<`), ctx);
   }
 });
+
+test('preset lembrado com nome herdado cai no primeiro do config', async () => {
+  for (const preset of HERDADOS) {
+    const app = await abrir({ agora: TERCA_10H, estado: { ultimo: { som: 'nenhum', preset } } });
+    assert.deepEqual(await pausas(app, 1), [5], preset);
+    // Preset do bloco em andamento, que a pausa consulta.
+    const outro = await abrir({ agora: TERCA_10H, estado: { ...SEM_SOM, timer: { ...FOCO_ATE_10H25, preset } } });
+    outro.avancar(25);
+    outro.enviar('#formReg');
+    assert.equal(outro.ver('S.timer.duracaoMs') / 60000, 5, preset);
+  }
+});
+
+test('contexto ou rotina de nome herdado que o config não declara é apontado como erro', async () => {
+  for (const nome of HERDADOS) for (const [config, motivo] of [
+    [configCom([{ ...ALMOCO, ctx: nome }]), `semana.0[0]: contexto "${nome}" não existe`],
+    [configCom([{ ...REVISAO, rotina: nome }]), `semana.0[0]: rotina "${nome}" não existe`],
+    [configCom([], { eventos: [{ ...DENTISTA, ctx: nome }] }), `eventos[0]: contexto "${nome}" não existe`],
+    [configCom([], { eventos: [{ ...DENTISTA, rotina: nome }] }), `eventos[0]: rotina "${nome}" não existe`],
+    [configCom([], { habitos: [nome] }), `hábito "${nome}" não é uma rotina`],
+    [configCom([], { fechamento: { rotina: nome } }), `fechamento: rotina "${nome}" não existe`],
+  ]) {
+    const app = await abrir({ agora: TERCA_10H, config });
+    assert.ok(lerHtml(app.$('#aviso').innerHTML).valores.join('').includes(motivo), `${motivo}: ${app.$('#aviso').innerHTML}`);
+    assert.equal(app.arquivos['config.json'], config);
+  }
+});

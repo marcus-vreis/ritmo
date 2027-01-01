@@ -65,6 +65,7 @@ const nomeCtx = ctx => CONFIG.contextos[ctx]?.nome || ctx;
 function validarConfig(c) {
   const erros = [];
   if (!c.contextos || !c.rotinas || !c.semana) throw new Error('faltam "contextos", "rotinas" ou "semana"');
+  for (const campo of ['contextos', 'rotinas', 'presets']) c[campo] = mapa(c[campo]);
   for (let d = 0; d < 7; d++) {
     const L = c.semana[d];
     if (!Array.isArray(L)) { erros.push(`semana.${d} não é uma lista`); continue }
@@ -83,12 +84,12 @@ function validarConfig(c) {
   });
   const fechar = c.fechamento?.rotina;
   if (fechar && !c.rotinas[fechar]) erros.push(`fechamento: rotina "${fechar}" não existe`);
-  Object.entries(c.presets || {}).forEach(([nome, p]) => {
+  Object.entries(c.presets).forEach(([nome, p]) => {
     // A pausa longa é opcional.
     if (!Array.isArray(p) || !(p[0] > 0 && p[1] >= 0 && (p[2] ?? 0) >= 0)) erros.push(`presets.${nome}: use [foco, pausa, pausa longa] em minutos`);
   });
   if (erros.length) throw new Error(erros.slice(0, 4).join('; '));
-  if (!Object.keys(c.presets || {}).length) c.presets = { '25/5': [25, 5, 15], '50/10': [50, 10, 20] };
+  if (!Object.keys(c.presets).length) c.presets = mapa({ '25/5': [25, 5, 15], '50/10': [50, 10, 20] });
   c.habitos ??= [];
   c.checklistNoite ??= [];
   c.eventos ??= [];
