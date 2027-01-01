@@ -3,7 +3,8 @@ mod monitor;
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Mutex,
@@ -22,6 +23,7 @@ use tauri_plugin_notification::NotificationExt;
 
 const ARG_MINIMIZADO: &str = "--minimizado";
 const ARQUIVOS: [&str; 2] = ["config.json", "estado.json"];
+const PREFIXO_COPIA: &str = "estado-corrompido-";
 
 /// Alarmes nomeados ("timer", "ancora"). Reagendar uma chave invalida o alarme anterior dela.
 #[derive(Default)]
@@ -42,7 +44,7 @@ fn pasta(app: &AppHandle) -> Result<PathBuf, String> {
 fn permitido(nome: &str) -> bool {
     ARQUIVOS.contains(&nome)
         || nome
-            .strip_prefix("estado-corrompido-")
+            .strip_prefix(PREFIXO_COPIA)
             .and_then(|resto| resto.strip_suffix(".json"))
             .is_some_and(|quando| !quando.is_empty() && quando.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
 }
@@ -56,11 +58,64 @@ fn caminho(app: &AppHandle, nome: &str) -> Result<PathBuf, String> {
 
 #[tauri::command]
 fn ler_arquivo(app: AppHandle, nome: String) -> Result<Option<String>, String> {
-    let p = caminho(&app, &nome)?;
+    ler(&caminho(&app, &nome)?)
+}
+
+fn ler(p: &Path) -> Result<Option<String>, String> {
     if !p.exists() {
         return Ok(None);
     }
-    fs::read_to_string(p).map(Some).map_err(|e| e.to_string())
+    let bytes = fs::read(p).map_err(|e| e.to_string())?;
+    String::from_utf8(bytes).map(Some).map_err(|_| "o arquivo não é um texto UTF-8 válido".to_string())
+}
+
+/// Guarda uma cópia do estado.json com erro antes que o app salve por cima dele e devolve o nome dela.
+/// `quando` é a data e hora local, só com dígitos e hífens.
+#[tauri::command]
+fn preservar_estado(app: AppHandle, quando: String) -> Result<String, String> {
+    copiar_estado(&pasta(&app)?, &quando)
+}
+
+/// Copia os bytes como estão: o arquivo pode nem ser texto. Se já houver uma cópia igual, fica com ela;
+/// se o nome já for de outro conteúdo, numera ("-2", "-3"...). Nunca escreve sobre uma cópia que já existe.
+fn copiar_estado(dir: &Path, quando: &str) -> Result<String, String> {
+    let bytes = fs::read(dir.join("estado.json")).map_err(|e| e.to_string())?;
+    let mut nome = format!("{PREFIXO_COPIA}{quando}.json");
+    if !permitido(&nome) {
+        return Err(format!("arquivo não permitido: {nome}"));
+    }
+    if let Some(igual) = copia_igual(dir, &bytes) {
+        return Ok(igual);
+    }
+    let mut n = 1;
+    let mut f = loop {
+        match fs::File::create_new(dir.join(&nome)) {
+            Ok(f) => break f,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                n += 1;
+                nome = format!("{PREFIXO_COPIA}{quando}-{n}.json");
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    if let Err(e) = f.write_all(&bytes) {
+        drop(f);
+        let _ = fs::remove_file(dir.join(&nome)); // cópia pela metade
+        return Err(e.to_string());
+    }
+    Ok(nome)
+}
+
+/// Nome de uma cópia já guardada com exatamente estes bytes. A que não der para ler conta como diferente.
+fn copia_igual(dir: &Path, bytes: &[u8]) -> Option<String> {
+    fs::read_dir(dir).ok()?.flatten().find_map(|item| {
+        let nome = item.file_name().into_string().ok()?;
+        let igual = nome.starts_with(PREFIXO_COPIA)
+            && permitido(&nome)
+            && item.metadata().is_ok_and(|m| m.len() == bytes.len() as u64)
+            && fs::read(item.path()).is_ok_and(|b| b == bytes);
+        igual.then_some(nome)
+    })
 }
 
 /// Escreve num temporário e renomeia, para não corromper o arquivo se o app fechar no meio.
@@ -172,6 +227,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ler_arquivo,
             salvar_arquivo,
+            preservar_estado,
             abrir_pasta,
             agendar,
             cancelar,
@@ -257,5 +313,114 @@ mod testes {
         ] {
             assert!(!permitido(nome), "{nome}");
         }
+    }
+
+    /// Pasta temporária com um estado.json sintético, apagada no fim do teste.
+    struct Pasta(PathBuf);
+
+    impl Pasta {
+        fn com_estado(bytes: &[u8]) -> Self {
+            static N: AtomicU64 = AtomicU64::new(0);
+            let d = std::env::temp_dir().join(format!("ritmo-teste-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+            fs::create_dir(&d).unwrap();
+            let p = Self(d);
+            p.gravar(bytes);
+            p
+        }
+
+        fn gravar(&self, bytes: &[u8]) {
+            fs::write(self.0.join("estado.json"), bytes).unwrap();
+        }
+
+        fn ler(&self, nome: &str) -> Vec<u8> {
+            fs::read(self.0.join(nome)).unwrap()
+        }
+
+        fn arquivos(&self) -> Vec<String> {
+            let mut v: Vec<String> =
+                fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        }
+    }
+
+    impl Drop for Pasta {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const NAO_UTF8: &[u8] = b"{\"tarefas\":[{\"texto\":\"revis\xe3o\"}]}\x00\xff\xfe";
+
+    #[test]
+    fn estado_que_nao_e_utf8_e_copiado_byte_a_byte() {
+        let p = Pasta::com_estado(NAO_UTF8);
+        let copia = copiar_estado(&p.0, "2026-12-29-100000").expect("deveria copiar mesmo sem conseguir ler como texto");
+        assert_eq!(copia, "estado-corrompido-2026-12-29-100000.json");
+        assert_eq!(p.ler(&copia), NAO_UTF8);
+        assert_eq!(p.ler("estado.json"), NAO_UTF8);
+        assert_eq!(ler(&p.0.join("estado.json")), Err("o arquivo não é um texto UTF-8 válido".to_string()));
+    }
+
+    #[test]
+    fn a_copia_so_aceita_os_nomes_permitidos() {
+        let p = Pasta::com_estado(b"{");
+        for quando in ["", "../x", "..\\x", "C:1", "2026.json/../x"] {
+            assert!(copiar_estado(&p.0, quando).is_err(), "{quando}");
+        }
+        assert_eq!(p.arquivos(), ["estado.json"]);
+    }
+
+    #[test]
+    fn abrir_de_novo_com_o_mesmo_estado_nao_acumula_copias() {
+        let p = Pasta::com_estado(NAO_UTF8);
+        let primeira = copiar_estado(&p.0, "2026-12-29-100000").unwrap();
+        for quando in ["2026-12-29-100000", "2026-12-29-110000", "2026-12-30-080000"] {
+            assert_eq!(copiar_estado(&p.0, quando), Ok(primeira.clone()));
+        }
+        assert_eq!(p.arquivos(), ["estado-corrompido-2026-12-29-100000.json", "estado.json"]);
+
+        // Outro erro no meio não faz o primeiro ser copiado de novo.
+        p.gravar(b"{");
+        copiar_estado(&p.0, "2026-12-31-080000").unwrap();
+        p.gravar(NAO_UTF8);
+        assert_eq!(copiar_estado(&p.0, "2027-01-01-080000"), Ok(primeira));
+        assert_eq!(p.arquivos().len(), 3);
+    }
+
+    #[test]
+    fn estados_diferentes_no_mesmo_segundo_ganham_nomes_diferentes() {
+        let p = Pasta::com_estado(b"");
+        // Mesmo tamanho, prefixo um do outro e vazio: nenhum pode passar por repetido.
+        let estados: [&[u8]; 5] = [b"{\"a\"", b"{\"b\"", b"{", b"", NAO_UTF8];
+        let mut copias = vec![];
+        for e in estados {
+            p.gravar(e);
+            copias.push(copiar_estado(&p.0, "2026-12-29-100000").unwrap());
+        }
+        assert_eq!(copias[0], "estado-corrompido-2026-12-29-100000.json");
+        assert_eq!(copias[1], "estado-corrompido-2026-12-29-100000-2.json");
+        for (copia, e) in copias.iter().zip(estados) {
+            assert!(permitido(copia), "{copia}");
+            assert_eq!(p.ler(copia), e, "{copia}");
+        }
+        assert_eq!(p.arquivos().len(), 6);
+    }
+
+    #[test]
+    fn so_uma_copia_do_app_conta_como_repetida() {
+        let p = Pasta::com_estado(b"{");
+        fs::write(p.0.join("outro.json"), b"{").unwrap();
+        fs::write(p.0.join("config.json"), b"{").unwrap();
+        fs::create_dir(p.0.join("estado-corrompido-1.json")).unwrap(); // ilegível como arquivo
+        assert_eq!(copiar_estado(&p.0, "2026-12-29-100000").unwrap(), "estado-corrompido-2026-12-29-100000.json");
+    }
+
+    #[test]
+    fn sem_estado_nao_ha_o_que_copiar() {
+        let p = Pasta::com_estado(b"");
+        fs::remove_file(p.0.join("estado.json")).unwrap();
+        assert!(copiar_estado(&p.0, "2026-12-29-100000").is_err());
+        assert!(p.arquivos().is_empty());
     }
 }

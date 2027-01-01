@@ -181,6 +181,27 @@ test('estado.json corrompido é copiado antes de o app salvar por cima, com avis
   }
 });
 
+test('estado.json que não é UTF-8 é copiado em bytes antes de o app salvar por cima', async () => {
+  const original = Uint8Array.from([0x7b, 0xe3, 0x00, 0xff, 0xfe]);
+  const app = await abrir({ agora: TERCA_10H, estado: original });
+  const [copia, ...resto] = copias(app);
+  assert.deepEqual(resto, []);
+  assert.equal(app.arquivos[copia], original);
+  assert.match(app.$('#aviso').innerHTML, /começando do zero.*UTF-8/);
+  assert.ok(app.$('#aviso').innerHTML.includes(copia));
+
+  anotar(app, 'nova');
+  assert.deepEqual(JSON.parse(app.arquivos['estado.json']).tarefas.map(t => t.texto), ['nova']);
+  assert.equal(app.arquivos[copia], original);
+});
+
+test('o aviso aponta a cópia que o Rust escolheu quando já havia uma igual', async () => {
+  const copiaExistente = 'estado-corrompido-2026-12-20-080000-2.json';
+  const app = await abrir({ agora: TERCA_10H, estado: '{', copiaExistente });
+  assert.ok(app.$('#aviso').innerHTML.includes(`O original está em ${copiaExistente}:`));
+  assert.deepEqual(copias(app), []);
+});
+
 test('sem conseguir copiar o estado.json corrompido, o app não salva por cima dele', async () => {
   const original = '{ "tarefas": [';
   const app = await abrir({ agora: TERCA_10H, estado: original, recusar: nome => nome !== 'estado.json' && nome !== 'config.json' });
@@ -233,16 +254,145 @@ test('importar dados com um bloco de foco em andamento agenda o fim dele', async
   assert.equal(app.alarmes.timer.quandoMs, FOCO_ATE_10H25.fimTs);
 });
 
+/** A mensagem do JSON.parse muda entre versões do Node. */
+function erroDoJson(texto) { try { JSON.parse(texto) } catch (e) { return e.message } }
+
 test('importar um arquivo que não é backup avisa e não mexe nos dados', async () => {
   const app = await abrir({ agora: TERCA_10H, estado: backup({ tarefas: [tarefa('antiga', '2026-12-29')] }) });
   app.irPara('ajustes');
   const antes = app.ver('S'), salvo = app.arquivos['estado.json'];
-  const arquivos = ['{', 'null', '5', '[]', '{}', EXEMPLO, JSON.stringify(backup({ tarefas: {} })), JSON.stringify(backup({ dias: [] }))];
-  for (const [i, texto] of arquivos.entries()) {
+  const semCampo = campo => { const b = backup(); delete b[campo]; return JSON.stringify(b) };
+  const arquivos = [
+    ['{', erroDoJson('{')],
+    ['null', 'não é um estado do ritmo'],
+    ['5', 'não é um estado do ritmo'],
+    ['[]', 'não é um estado do ritmo'],
+    ['{}', 'não é um backup do ritmo (falta "dias", "tarefas", "sessoes")'],
+    [EXEMPLO, 'não é um backup do ritmo (falta "dias", "tarefas", "sessoes")'],
+    [semCampo('dias'), 'não é um backup do ritmo (falta "dias")'],
+    [semCampo('sessoes'), 'não é um backup do ritmo (falta "sessoes")'],
+    [JSON.stringify(backup({ tarefas: {} })), '"tarefas" não é uma lista'],
+    [JSON.stringify(backup({ dias: [] })), '"dias" não é um objeto'],
+  ];
+  const esperados = [];
+  for (const [texto, motivo] of arquivos) {
     await app.escolherArquivo('#impEstado', texto);
-    assert.deepEqual(app.alertas, Array(i + 1).fill('Arquivo inválido.'), texto);
+    esperados.push('Arquivo inválido: ' + motivo);
+    assert.deepEqual(app.alertas, esperados, texto);
     assert.deepEqual(app.ver('S'), antes);
     assert.equal(app.arquivos['estado.json'], salvo);
+  }
+});
+
+test('importar dados para o som que estiver tocando', async () => {
+  for (const som of ['marrom', 'chuva', 'youtube']) {
+    const app = await abrir({ agora: TERCA_10H, estado: { ultimo: { som }, youtube: ['aaaaaaaaaaa'] } });
+    app.irPara('foco');
+    app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+    app.enviar('#formFoco');
+    const tocando = () => [...app.tocando, ...(app.$('#yt').innerHTML ? ['youtube'] : [])];
+    const antes = ['sino', som === 'youtube' ? 'youtube' : 'ruido'];
+    assert.deepEqual(tocando(), antes);
+
+    // Arquivo recusado ou importação cancelada: o bloco segue, com o som.
+    app.irPara('ajustes');
+    await app.escolherArquivo('#impEstado', '{}');
+    app.responder(false);
+    await app.escolherArquivo('#impEstado', JSON.stringify(backup()));
+    assert.deepEqual(tocando(), antes);
+
+    app.responder(true);
+    await app.escolherArquivo('#impEstado', JSON.stringify(backup()));
+    assert.deepEqual(tocando(), []);
+    assert.equal(app.ver('S.timer'), null);
+
+    // O próximo bloco volta a tocar.
+    app.irPara('foco');
+    app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+    app.enviar('#formFoco');
+    assert.ok(tocando().includes('sino'));
+  }
+});
+
+const DIA = { habitos: {}, campos: {}, lazer: {}, checklist: {}, fechado: false };
+const diaCom = extra => ({ dias: { '2026-12-29': { ...DIA, ...extra } } });
+const SESSAO = { dia: '2026-12-29', ini: 0, minutos: 25, ctx: 'vida', tarefa: 'escrever', passo: 'abrir', resultado: 'ok' };
+const CICLO = { inicioMs: 0, fimMs: 1, processos: [] };
+const sem = (objeto, campo) => { const o = { ...objeto }; delete o[campo]; return o };
+
+// Cada um destes passava pela checagem e depois quebrava uma tela, mostrava NaN ou perdia o que a pessoa marcasse.
+const QUEBRAM = [
+  ...[5, 'x', []].map(v => [{ dias: { '2026-12-29': v } }, '"dias.2026-12-29" não é um objeto']),
+  [{ dias: { '2026-12-29': {} } }, '"dias.2026-12-29.habitos" não é um objeto'],
+  ...['habitos', 'campos', 'lazer', 'checklist'].flatMap(campo => [undefined, null, 5, 'x'].map(v => [diaCom({ [campo]: v }), `"dias.2026-12-29.${campo}" não é um objeto`])),
+  ...['habitos', 'campos', 'lazer'].map(campo => [diaCom({ [campo]: [] }), `"dias.2026-12-29.${campo}" não é um objeto`]),
+  ...[5, 'x', ''].map(v => [diaCom({ campos: { revisao: v } }), '"dias.2026-12-29.campos.revisao" não é um objeto']),
+  [{ sessoes: [SESSAO, null] }, '"sessoes[1]" não é um objeto'],
+  ...[undefined, '25', 'x', {}].map(v => [{ sessoes: [{ ...SESSAO, minutos: v }] }, '"sessoes[0].minutos" não é um número']),
+  [{ tarefas: [null] }, '"tarefas[0]" não é um objeto'],
+  ...[undefined, 5].map(id => [{ tarefas: [{ ...tarefa('a', '2026-12-29'), id }] }, '"tarefas[0].id" não é um texto']),
+  [{ tarefas: [tarefa('a', '2026-12-28', { migracoes: '1' })] }, '"tarefas[0].migracoes" não é um número'],
+  [{ inbox: [null] }, '"inbox[0]" não é um objeto'],
+  [{ ciclosGpu: [null] }, '"ciclosGpu[0]" não é um objeto'],
+  [{ ciclosGpu: [CICLO, sem(CICLO, 'inicioMs')] }, '"ciclosGpu[1].inicioMs" não é um número'],
+  [{ ciclosGpu: [sem(CICLO, 'fimMs')] }, '"ciclosGpu[0].fimMs" não é um número'],
+  ...[undefined, null, 'x'].map(processos => [{ ciclosGpu: [{ ...CICLO, processos }] }, '"ciclosGpu[0].processos" não é uma lista']),
+  [{ timer: sem(FOCO_ATE_10H25, 'iniTs') }, '"timer.iniTs" não é um número'],
+  [{ timer: { ...FOCO_ATE_10H25, duracaoMs: 'x' } }, '"timer.duracaoMs" não é um número'],
+  [{ timer: { ...FOCO_ATE_10H25, pausado: true } }, '"timer.restante" não é um número'],
+];
+
+test('importar um backup malformado por dentro diz o campo e não mexe nos dados', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: backup({ tarefas: [tarefa('antiga', '2026-12-29')] }) });
+  app.irPara('ajustes');
+  const antes = app.ver('S'), salvo = app.arquivos['estado.json'], esperados = [];
+  for (const [extra, motivo] of QUEBRAM) {
+    await app.escolherArquivo('#impEstado', JSON.stringify(backup(extra)));
+    esperados.push('Arquivo inválido: ' + motivo);
+    assert.deepEqual(app.alertas, esperados, JSON.stringify(extra));
+    assert.deepEqual(app.ver('S'), antes);
+    assert.equal(app.arquivos['estado.json'], salvo);
+  }
+});
+
+test('estado.json malformado por dentro é copiado, com o campo no aviso, e o app abre', async () => {
+  for (const [extra, motivo] of QUEBRAM) {
+    const original = JSON.stringify(extra);
+    const app = await abrir({ agora: TERCA_10H, estado: original });
+    const aviso = app.$('#aviso').innerHTML.replaceAll('&quot;', '"');
+    assert.ok(aviso.includes('começando do zero') && aviso.includes(motivo), `${original}: ${aviso}`);
+    assert.equal(app.arquivos[copias(app)[0]], original);
+    anotar(app, 'nova');
+    assert.deepEqual(JSON.parse(app.arquivos['estado.json']).tarefas.map(t => t.texto), ['nova']);
+  }
+});
+
+test('o que é estranho mas não quebra continua aceito', async () => {
+  const REGISTRO = { ...FOCO_ATE_10H25, fase: 'registro' };
+  const casos = [
+    { dias: { '2026-12-29': null } }, // dia() recria
+    diaCom({ checklist: [true], campos: { revisao: ['texto'], leitura: null }, habitos: { revisao: 'outro' } }),
+    { dias: { '2026-12-29': sem(DIA, 'fechado') } },
+    { sessoes: [{}, 5, sem(SESSAO, 'dia'), sem(sem(SESSAO, 'tarefa'), 'resultado')] },
+    { sessoes: [{ ...SESSAO, minutos: null }, SESSAO] }, // um NaN antigo é salvo como null
+    { tarefas: [{}, 5, { id: 'x', dia: '2026-12-29' }, sem(tarefa('a', '2026-12-29'), 'migracoes')] },
+    { inbox: [{}, 5], youtube: [null, 5] },
+    { ciclosGpu: [{ ...CICLO, inicioMs: null }] },
+    ...['x', {}, 0].map(timer => ({ timer })), // o primeiro tique descarta
+    { timer: sem(FOCO_ATE_10H25, 'fimTs') },
+    { timer: sem(REGISTRO, 'fimTs') },
+    { timer: { ...sem(FOCO_ATE_10H25, 'iniTs'), fase: 'pausa' } },
+  ];
+  for (const extra of casos) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO, LIVRE], { habitos: ['revisao'], checklistNoite: ['Alarme'] }), estado: extra });
+    app.emitir('sistema', [amostra(16e9, { ponto: 'C:', livre: 25, total: 100 }), false]);
+    assert.equal(app.$('#aviso').innerHTML, '', JSON.stringify(extra));
+    for (const aba of ['hoje', 'foco', 'semana', 'fechamento', 'sistema', 'ajustes']) {
+      app.irPara(aba);
+      assert.doesNotMatch(app.$('#' + aba).innerHTML, /NaN|Invalid Date/, `${aba}: ${JSON.stringify(extra)}`);
+    }
+    await app.escolherArquivo('#impEstado', JSON.stringify(backup(extra)));
+    assert.deepEqual(app.alertas, [], JSON.stringify(extra));
   }
 });
 
@@ -315,6 +465,29 @@ test('monitor mostra quanto do disco está ocupado e destaca o quase cheio', asy
   assert.match(app.$('#sistema').innerHTML, /C:.*?width:75%;background:var\(--acento\)/s);
   app.emitir('sistema', [amostra(16e9, { ponto: 'C:', livre: 5, total: 100 }), false]);
   assert.match(app.$('#sistema').innerHTML, /C:.*?width:95%;background:var\(--alerta\)/s);
+});
+
+test('monitor desenha zero quando a RAM vem com total 0', async () => {
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('sistema');
+  for (const ramUsada of [0, 8e9]) {
+    app.emitir('sistema', [{ ...amostra(16e9, { ponto: 'C:', livre: 25, total: 100 }), ramUsada, ramTotal: 0 }, false]);
+    const html = app.$('#sistema').innerHTML;
+    assert.doesNotMatch(html, /NaN|Infinity/);
+    assert.match(html, />RAM<.*?width:0%;background:var\(--acento\)/s);
+  }
+});
+
+test('ciclo de GPU que termina antes de começar aparece com duração zero', async () => {
+  const inicioMs = new Date(TERCA_10H).getTime();
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('sistema');
+  app.emitir('sistema', [amostra(16e9, { ponto: 'C:', livre: 25, total: 100 }), false]);
+  const duracao = () => app.$('#sistema').innerHTML.match(/Treinos longos detectados.*?· ([^<]*)</s)[1];
+  app.emitir('gpu-ciclo', { inicioMs, fimMs: inicioMs - 90 * 60000, processos: [] });
+  assert.equal(duracao(), '0 min');
+  app.emitir('gpu-ciclo', { inicioMs, fimMs: inicioMs + 90 * 60000, processos: [] });
+  assert.equal(duracao(), '1 h 30');
 });
 
 test('o preset escolhido vale mesmo sem ser o primeiro da lista', async () => {

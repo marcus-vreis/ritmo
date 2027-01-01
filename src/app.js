@@ -15,6 +15,13 @@ const ponte = {
     if (TAURI) return TAURI.core.invoke('salvar_arquivo', { nome, conteudo });
     try { localStorage.setItem('ritmo.' + nome, conteudo) } catch { }
   },
+  // Copia o estado.json como está no disco e devolve o nome da cópia.
+  async preservarEstado(quando) {
+    if (TAURI) return TAURI.core.invoke('preservar_estado', { quando });
+    const copia = `estado-corrompido-${quando}.json`;
+    await this.salvar(copia, await this.ler('estado.json'));
+    return copia;
+  },
   agendar(chave, quandoMs, titulo, corpo) { if (TAURI) TAURI.core.invoke('agendar', { chave, quandoMs: Math.round(quandoMs), titulo, corpo }) },
   cancelar(chave) { if (TAURI) TAURI.core.invoke('cancelar', { chave }) },
   autostart(ligar) { return TAURI ? TAURI.core.invoke('autostart', ligar === undefined ? {} : { ligar }) : Promise.resolve(false) },
@@ -102,6 +109,38 @@ async function carregarConfig() {
 let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
 const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
+const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
+// Recusa só o que quebraria uma tela, uma conta ou o que a pessoa marcasse depois. O resto passa como está.
+function conferirItens(e) {
+  const exigir = (ok, campo, tipo) => { if (!ok) throw new Error(`"${campo}" não é ${tipo}`) };
+  for (const [k, d] of Object.entries(e.dias ?? {})) {
+    if (d === null) continue; // dia() recria
+    exigir(ehObjeto(d), `dias.${k}`, 'um objeto');
+    // Numa lista, o que é marcado por nome some ao salvar. O checklist é marcado só pela posição.
+    for (const c of ['habitos', 'campos', 'lazer']) exigir(ehObjeto(d[c]), `dias.${k}.${c}`, 'um objeto');
+    exigir(ehObjeto(d.checklist) || Array.isArray(d.checklist), `dias.${k}.checklist`, 'um objeto');
+    for (const [r, v] of Object.entries(d.campos)) exigir(typeof v === 'object', `dias.${k}.campos.${r}`, 'um objeto');
+  }
+  for (const lista of ['tarefas', 'sessoes', 'inbox', 'ciclosGpu'])
+    e[lista]?.forEach((x, i) => exigir(x !== null, `${lista}[${i}]`, 'um objeto'));
+  // Tarefa ou sessão sem dia nunca aparece.
+  e.tarefas?.forEach((t, i) => {
+    if (typeof t.dia !== 'string') return;
+    exigir(typeof t.id === 'string', `tarefas[${i}].id`, 'um texto');
+    exigir(t.migracoes === undefined || ehNumero(t.migracoes), `tarefas[${i}].migracoes`, 'um número');
+  });
+  e.sessoes?.forEach((s, i) => { if (typeof s.dia === 'string') exigir(ehNumero(s.minutos), `sessoes[${i}].minutos`, 'um número') });
+  e.ciclosGpu?.forEach((c, i) => {
+    for (const campo of ['inicioMs', 'fimMs']) exigir(ehNumero(c[campo]), `ciclosGpu[${i}].${campo}`, 'um número');
+    exigir(Array.isArray(c.processos), `ciclosGpu[${i}].processos`, 'uma lista');
+  });
+  const T = e.timer;
+  if (T && ['foco', 'pausa', 'registro'].includes(T.fase)) { // outra coisa o primeiro tique descarta
+    exigir(ehNumero(T.duracaoMs), 'timer.duracaoMs', 'um número');
+    if (T.fase !== 'pausa') exigir(ehNumero(T.iniTs), 'timer.iniTs', 'um número');
+    if (T.fase !== 'registro' && T.pausado) exigir(ehNumero(T.restante), 'timer.restante', 'um número');
+  }
+}
 // Lê o texto de um estado.json ou de um backup; lança se não for um estado do ritmo.
 function interpretarEstado(txt) {
   const e = JSON.parse(txt.replace(/^\uFEFF/, ''));
@@ -111,30 +150,32 @@ function interpretarEstado(txt) {
     if (Array.isArray(padrao) && !Array.isArray(e[campo])) throw new Error(`"${campo}" não é uma lista`);
     if (ehObjeto(padrao) && !ehObjeto(e[campo])) throw new Error(`"${campo}" não é um objeto`);
   }
+  conferirItens(e);
   return e;
 }
 // O app sempre exporta estes três campos; sem eles, o JSON é de outra coisa.
 function interpretarBackup(txt) {
   const e = interpretarEstado(txt);
-  if (!e.dias || !e.tarefas || !e.sessoes) throw new Error('não é um backup do ritmo');
+  const faltam = ['dias', 'tarefas', 'sessoes'].filter(c => !e[c]);
+  if (faltam.length) throw new Error(`não é um backup do ritmo (falta ${faltam.map(c => `"${c}"`).join(', ')})`);
   return e;
 }
 let estadoTravado = false; // há um estado.json com problema e sem cópia: não salvar por cima
 async function carregarEstado() {
-  let txt = null, e = null;
+  let e = null;
   try {
-    txt = await ponte.ler('estado.json');
+    const txt = await ponte.ler('estado.json');
     if (txt !== null) e = interpretarEstado(txt);
-  } catch (erro) { await preservarEstado(txt, erro) }
+  } catch (erro) { await preservarEstado(erro) }
   S = Object.assign(PADRAO(), e);
 }
-// Guarda o conteúdo original em outro arquivo antes que o próximo salvar() o substitua.
-async function preservarEstado(txt, erro) {
-  const d = new Date(), copia = `estado-corrompido-${chaveDe(d)}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.json`;
+// Guarda o arquivo original em outro antes que o próximo salvar() o substitua.
+// Quem copia é o Rust, em bytes: o arquivo pode nem ter sido lido como texto.
+async function preservarEstado(erro) {
+  const d = new Date();
   try {
-    if (txt === null) throw erro; // nem deu para ler
-    await ponte.salvar(copia, txt);
-    avisar('estado', `<b>Seu estado.json tem um erro</b>, começando do zero por enquanto. O original está em ${copia}: ${esc(erro.message)}`);
+    const copia = await ponte.preservarEstado(`${chaveDe(d)}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`);
+    avisar('estado', `<b>Seu estado.json tem um erro</b>, começando do zero por enquanto. O original está em ${esc(copia)}: ${esc(erro.message ?? erro)}`);
   } catch (falha) {
     estadoTravado = true;
     avisar('estado', `<b>Seu estado.json tem um erro</b> e não consegui copiar o original, então nada será salvo por enquanto: ${esc(falha.message ?? falha)}`);
@@ -295,6 +336,8 @@ function iniciarSom(som) {
   }
 }
 function pararSom() { pararRuido(); $('#yt').innerHTML = ''; $('#yt').classList.remove('ativo') }
+// Para também o sino, que já tem as notas marcadas. O próximo som abre outro AudioContext.
+function silenciar() { pararSom(); AC?.close(); AC = null }
 
 function restante() { const T = S.timer; return !T ? 0 : T.pausado ? T.restante : T.fimTs - Date.now() }
 function agendarTimer() {
@@ -508,7 +551,8 @@ function gpuSemana(ini, fimExcl) {
   if (!ms && !SIS.ultima?.gpus.length) return '';
   return `<div class="linha peq muted" style="margin-top:10px">GPU ocupada no PC (treinos longos já encerrados): <b style="color:var(--ink)">${fmt1(ms / 3.6e6)} h</b></div>`;
 }
-const dur = ms => { const m = Math.round(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} h ${pad(m % 60)}` : `${m} min` };
+// Zero se o relógio do sistema voltou durante o ciclo, como no aviso do Rust.
+const dur = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${pad(m % 60)}` : `${m} min` };
 
 let hoverSpark = {}; // índice sob o mouse, por gráfico, para sobreviver às re-renderizações
 function spark(id, valores, max, rotulo, fmtV) {
@@ -566,7 +610,7 @@ function renderSistema() {
     <div class="grade"><div>${gpus}</div><div>
       <div class="cartao"><h2>CPU e memória</h2><div class="tiles" style="grid-template-columns:1fr 1fr">
         ${tile('CPU', `${Math.round(A.cpu)}%`, '', A.cpu)}
-        ${tile('RAM', `${GB(A.ramUsada)}`, `/ ${Math.round(A.ramTotal / 1024 ** 3)} GB`, A.ramUsada / A.ramTotal * 100, 92)}</div>
+        ${tile('RAM', `${GB(A.ramUsada)}`, `/ ${Math.round(A.ramTotal / 1024 ** 3)} GB`, A.ramTotal ? A.ramUsada / A.ramTotal * 100 : 0, 92)}</div>
         ${spark('cpu', SIS.hist.map(h => h.cpu), 100, 'CPU, últimos 10 min', v => `${Math.round(v)}%`)}</div>
       <div class="cartao"><h2>Discos</h2>${A.discos.map(d => { const livre = d.total ? d.livre / d.total : 1; return `<div class="medida"><div class="topo">${esc(d.ponto)}<b>${GB(d.livre)} GB livres</b></div>
         <div class="barra"><div style="width:${(1 - livre) * 100}%;background:${livre < 0.1 ? 'var(--alerta)' : 'var(--acento)'}"></div></div></div>` }).join('')}</div>
@@ -620,8 +664,9 @@ function renderAjustes() {
   $('#impEstado').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     let d;
-    try { d = interpretarBackup(await f.text()) } catch { return alert('Arquivo inválido.') }
+    try { d = interpretarBackup(await f.text()) } catch (err) { return alert('Arquivo inválido: ' + err.message) }
     if (!confirm('Substituir todos os dados atuais pelo arquivo?')) return;
+    silenciar(); // o som era do bloco que está sendo substituído
     S = Object.assign(PADRAO(), d);
     estadoTravado = false; avisar('estado', '');
     salvar(); migrar(); agendarTimer(); agendarAncora(); toast('Dados importados.'); render();
