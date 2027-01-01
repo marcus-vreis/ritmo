@@ -252,6 +252,7 @@ test('falha ao ler o estado.json não é tratada como arquivo corrompido, mesmo 
   const aviso = app.$('#aviso').innerHTML;
   assert.match(aviso, /Não consegui ler seu estado\.json.*nada será salvo.*\(os error 32\)/);
   assert.doesNotMatch(aviso, /tem um erro|começando do zero/);
+  assert.match(aviso, /Para tentar de novo, saia do app pelo ícone da bandeja e abra outra vez/); // fechar a janela só esconde
   assert.deepEqual(copias(app), []);
 
   anotar(app, 'nova');

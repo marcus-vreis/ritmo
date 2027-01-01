@@ -190,7 +190,7 @@ async function carregarEstado() {
     if (erro === ERRO_NAO_UTF8) await preservarEstado(erro);
     else { // arquivo preso por outro programa, erro de disco: o conteúdo pode estar bom
       estadoTravado = true;
-      avisar('estado', `<b>Não consegui ler seu estado.json</b>, então nada será salvo por enquanto: ${esc(erro.message ?? erro)}`);
+      avisar('estado', `<b>Não consegui ler seu estado.json</b>, então nada será salvo por enquanto. Para tentar de novo, saia do app pelo ícone da bandeja e abra outra vez. Motivo: ${esc(erro.message ?? erro)}`);
     }
   }
   try { if (txt !== null) e = interpretarEstado(txt) }
