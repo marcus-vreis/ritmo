@@ -59,7 +59,7 @@ Edite e use **Ajustes → Recarregar config**, ou **Ajustes → Importar config�
 | `presets` | Durações do foco: `[foco, pausa, pausa longa a cada 4]`, em minutos. |
 | `checklistNoite`, `fechamento.rotina` | Itens e rotina da aba Fechar o dia. |
 
-Tipos de passo (`t`): `texto` (`titulo`, `corpo`), `timer` (`min`, `dica`), `campo` (`rotulo`; com `tarefaEmDias`, a resposta vira uma tarefa ★), `contador` (`rotulo`, `alvo`; a rotina só fica completa ao bater o alvo), `lista_do_dia` (`porDia` com 7 nomes, `listas`), `copiar` (copia os campos como texto).
+Tipos de passo (`t`): `texto` (`titulo`, `corpo`), `timer` (`min`, `dica`), `campo` (`rotulo`; com `tarefaEmDias`, a resposta vira uma tarefa ★), `contador` (`rotulo`, `alvo` inteiro de 1 a 1000; a rotina só fica completa ao bater o alvo), `lista_do_dia` (`porDia` com 7 nomes, `listas`), `copiar` (copia os campos como texto).
 
 ## Licença
 

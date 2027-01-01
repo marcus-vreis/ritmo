@@ -62,6 +62,33 @@ let CONFIG;
 const cor = ctx => CONFIG.contextos[ctx]?.cor || '#9ca3af';
 const nomeCtx = ctx => CONFIG.contextos[ctx]?.nome || ctx;
 
+const ALVO_MAX = 1000; // cada unidade é uma conta desenhada e um clique: folga para um terço ou um japamala, sem travar a tela
+const ehTexto = v => typeof v !== 'object' || v === null; // número e vazio aparecem como estão
+// Recusa o que quebraria o roteiro guiado. Passo de tipo desconhecido abre vazio, como antes.
+function errosDosPassos(passos, onde) {
+  if (!passos) return [];
+  if (!Array.isArray(passos)) return [`${onde} não é uma lista`];
+  return passos.flatMap((p, i) => {
+    const aqui = `${onde}[${i}]`, erros = [];
+    if (!ehObjeto(p)) return [`${aqui} não é um objeto`];
+    for (const campo of ['titulo', 'corpo', 'dica', 'rotulo', 'prefixoTarefa', 'ctxTarefa']) if (!ehTexto(p[campo])) erros.push(`${aqui}.${campo} não é um texto`);
+    if (p.t === 'contador' && !(Number.isInteger(p.alvo) && p.alvo >= 1 && p.alvo <= ALVO_MAX)) erros.push(`${aqui}.alvo: use um número inteiro de 1 a ${ALVO_MAX}`);
+    // Texto com número, como "20", funciona aqui e nos presets.
+    if (p.t === 'timer' && !(['number', 'string'].includes(typeof p.min) && p.min > 0 && p.min < Infinity)) erros.push(`${aqui}.min: use um número de minutos maior que zero`);
+    if (p.t === 'lista_do_dia') {
+      if (!p.porDia || ehTexto(p.porDia)) return [...erros, `${aqui}.porDia: use uma lista com 7 nomes`];
+      if (!ehObjeto(p.listas)) return [...erros, `${aqui}.listas: use um objeto com uma lista para cada nome`];
+      const listas = mapa(p.listas), nomes = Object.entries(p.porDia);
+      for (const [d, nome] of nomes) if (!ehTexto(nome)) erros.push(`${aqui}.porDia[${d}] não é um texto`);
+      for (const nome of new Set(nomes.map(([, nome]) => nome).filter(ehTexto))) { // só as que aparecem
+        if (!listas[nome]) continue;
+        if (!Array.isArray(listas[nome])) erros.push(`${aqui}.listas.${nome} não é uma lista`);
+        else listas[nome].forEach((x, j) => { if (!ehTexto(x)) erros.push(`${aqui}.listas.${nome}[${j}] não é um texto`) });
+      }
+    }
+    return erros;
+  });
+}
 function validarConfig(c) {
   const erros = [];
   if (!c.contextos || !c.rotinas || !c.semana) throw new Error('faltam "contextos", "rotinas" ou "semana"');
@@ -75,6 +102,7 @@ function validarConfig(c) {
       if (x.rotina && !c.rotinas[x.rotina]) erros.push(`semana.${d}[${i}]: rotina "${x.rotina}" não existe`);
     });
   }
+  for (const [r, R] of Object.entries(c.rotinas)) erros.push(...errosDosPassos(R?.passos, `rotinas.${r}.passos`));
   (c.habitos || []).forEach(h => { if (!c.rotinas[h]) erros.push(`hábito "${h}" não é uma rotina`) });
   (c.eventos || []).forEach((x, i) => {
     if (!/^\d{4}-\d\d-\d\d$/.test(x.data)) erros.push(`eventos[${i}]: data inválida (use AAAA-MM-DD)`);

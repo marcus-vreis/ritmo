@@ -704,12 +704,15 @@ test('fase desconhecida do timer não vira marcação no Foco', async () => {
     await naoViraMarcacao(async fase => telas(await abrir({ agora: TERCA_10H, estado: { timer: { ...FOCO_ATE_10H25, ...extra, fase } } }), 'foco', 'hoje'));
 });
 
-// Config em que toda chave e todo valor que aparece na tela traz `v`. O que é conta (metas, alvo, minutos) também.
+/** Troca direto na memória o que a carga recusaria nos passos da primeira rotina: o escape da tela é a segunda barreira. */
+const trocarPassos = (app, trocas) => app.ver(`Object.entries(${JSON.stringify(trocas)}).forEach(([i, x]) => Object.assign(Object.values(CONFIG.rotinas)[0].passos[i], x))`);
+
+// Config em que toda chave e todo valor que aparece na tela traz `v`. As metas, que são conta, também.
 const configCheio = v => configCom([], {
   contextos: { [`${v}-ctx`]: { nome: `${v}-nome`, metaHoras: `${v}-horas` }, [`${v}-lazer`]: { nome: 'Lazer', metaBlocos: `${v}-blocos` } },
   rotinas: { [`${v}-rot`]: { nome: `${v}-rotina`, minimo: `${v}-minimo`, passos: [
-    { t: 'timer', titulo: `${v}-timer`, dica: `${v}-dica`, min: `${v}-min` },
-    { t: 'contador', rotulo: `${v}-contador`, alvo: `${v}-alvo` },
+    { t: 'timer', titulo: `${v}-timer`, dica: `${v}-dica`, min: 5 },
+    { t: 'contador', rotulo: `${v}-contador`, alvo: 3 },
   ] } },
   habitos: [`${v}-rot`], fechamento: { rotina: `${v}-rot` }, checklistNoite: [`${v}-check`],
   presets: { [`${v}-preset`]: [25, 5, 15] },
@@ -725,6 +728,7 @@ test('chaves, rótulos e números do config não viram marcação', async () => 
     await naoViraMarcacao(async v => {
       const app = await abrir({ agora, config: configCheio(v), estado: { sessoes: [{ ...SESSAO, ctx: `${v}-ctx` }] } });
       assert.equal(app.$('#aviso').innerHTML, '');
+      trocarPassos(app, { 0: { min: `${v}-min` }, 1: { alvo: `${v}-alvo` } });
       let html = telas(app, 'hoje', 'foco', 'semana', 'fechamento');
       await app.clicar(app.$('#fechamento').innerHTML.match(/<button[^>]*data-act="abrirRotina"[^>]*>/)[0]);
       html += app.$('#modal').innerHTML;
@@ -802,9 +806,9 @@ async function percorrer(m, agora, timer) {
   const rotina = {
     nome: m('rotina.nome'), minimo: m('rotina.minimo'), passos: [
       { t: 'texto', titulo: m('texto.titulo'), corpo: m('texto.corpo') },
-      { t: 'timer', titulo: m('timer.titulo'), dica: m('timer.dica'), min: m('timer.min') },
+      { t: 'timer', titulo: m('timer.titulo'), dica: m('timer.dica'), min: 5 },
       { t: 'campo', rotulo: m('campo.rotulo'), tarefaEmDias: 1, prefixoTarefa: m('campo.prefixo'), ctxTarefa: m('campo.ctx') },
-      { t: 'contador', rotulo: m('contador.rotulo'), alvo: m('contador.alvo') },
+      { t: 'contador', rotulo: m('contador.rotulo'), alvo: 3 },
       { t: 'lista_do_dia', titulo: m('lista.titulo'), porDia: Array(7).fill(m('lista.nome')), listas: { [m('lista.nome')]: [m('lista.item')] } },
       { t: 'copiar', titulo: m('copiar.titulo') },
       { t: m('passo.t') },
@@ -845,6 +849,7 @@ async function percorrer(m, agora, timer) {
     timer: timer && { ...FOCO_ATE_10H25, tarefa: m('timer.tarefa'), passo: m('timer.passo'), ctx: m('timer.ctx'), preset: m('timer.preset'), som: m('timer.som'), ...timer(m) },
   });
   const app = await abrir({ agora, config, estado });
+  trocarPassos(app, { 1: { min: m('timer.min') }, 3: { alvo: m('contador.alvo') } });
   const gpu = { nome: m('gpu.nome'), uso: 90, processos: [{ nome: m('gpu.processo'), pid: 1, vram: null }] };
   const leitura = amostra(16e9, { ponto: m('disco.ponto'), livre: 25, total: 100 });
   app.emitir('sistema', [{ ...leitura, gpus: [{ ...leitura.gpus[0], ...gpu }] }, false]);
@@ -869,6 +874,8 @@ async function percorrer(m, agora, timer) {
   // Um estado e um config recusados levam o nome do campo para o aviso.
   const recusado = await abrir({ agora, config: configCom([{ ...ALMOCO, ctx: m('recusado.ctx') }]), estado: { dias: { [m('recusado.dia')]: 5 } } });
   vistas.push(['#aviso', recusado.$('#aviso').innerHTML]);
+  const passoRecusado = await abrir({ agora, config: configCom([], { rotinas: { [m('recusada.rotina')]: { passos: 5 } } }) });
+  vistas.push(['#aviso', passoRecusado.$('#aviso').innerHTML]);
   return vistas;
 }
 
@@ -985,4 +992,49 @@ test('lista do dia com nome herdado que o passo não traz aparece vazia', async 
     const comLista = await abrirRoteiro(configComPasso({ ...passo, listas: Object.fromEntries([[nome, ['um', 'dois']]]) }));
     assert.ok(comLista.$('#modal').innerHTML.includes('<div class="texto-passo">1. um\n2. dois</div>'), nome);
   }
+});
+
+test('passo de roteiro que não abriria é apontado como erro do config, com o campo', async () => {
+  const contador = alvo => ({ t: 'contador', rotulo: 'Contas', alvo }), timer = min => ({ t: 'timer', min });
+  const lista = extra => ({ t: 'lista_do_dia', porDia: Array(7).fill('a'), listas: { a: ['um'] }, ...extra });
+  const casos = [
+    ...[-1, 0, 1.5, '3', 'muitas', null, undefined, true, [3], {}, 1001, 1e9].map(alvo => [contador(alvo), 'alvo: use um número inteiro de 1 a 1000']),
+    ...[-5, 0, '', 'vinte', null, undefined, true, [20], {}].map(min => [timer(min), 'min: use um número de minutos maior que zero']),
+    ...[undefined, null, 'a', 5].map(porDia => [lista({ porDia }), 'porDia: use uma lista com 7 nomes']),
+    ...[undefined, null, 'a', 5].map(listas => [lista({ listas }), 'listas: use um objeto com uma lista para cada nome']),
+    ...['um', 5, {}].map(a => [lista({ listas: { a } }), 'listas.a não é uma lista']),
+    [lista({ porDia: ['a', { toString: 1 }] }), 'porDia[1] não é um texto'],
+    [lista({ listas: { a: ['um', { toString: 1 }] } }), 'listas.a[1] não é um texto'],
+    ...['titulo', 'corpo', 'dica', 'rotulo', 'prefixoTarefa', 'ctxTarefa'].map(campo => [{ t: 'texto', [campo]: { toString: 1 } }, `${campo} não é um texto`]),
+  ];
+  for (const [passo, motivo] of casos) {
+    const config = configComPasso({ t: 'texto', corpo: 'Respire.' }, passo), onde = `rotinas.oracao.passos[1].${motivo}`;
+    const app = await abrir({ agora: TERCA_10H, config });
+    const aviso = lerHtml(app.$('#aviso').innerHTML).valores.join('');
+    assert.ok(aviso.includes('usando o exemplo') && aviso.endsWith(onde), `${JSON.stringify(passo)}: ${aviso}`);
+    assert.equal(app.arquivos['config.json'], config);
+
+    const outro = await abrir({ agora: TERCA_10H });
+    outro.irPara('ajustes');
+    await outro.escolherArquivo('#impConfig', config);
+    assert.deepEqual(outro.alertas, ['Config inválido: ' + onde]);
+    assert.equal(outro.arquivos['config.json'], EXEMPLO);
+  }
+  for (const [passos, motivo] of [['abc', 'passos não é uma lista'], [{}, 'passos não é uma lista'], [[null], 'passos[0] não é um objeto'], [['Respire.'], 'passos[0] não é um objeto']]) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([], { rotinas: { oracao: { nome: 'Oração', passos } } }) });
+    assert.ok(app.$('#aviso').innerHTML.endsWith(`rotinas.oracao.${motivo}</div>`), app.$('#aviso').innerHTML);
+  }
+});
+
+test('passos dentro da faixa abrem, e minutos em texto continuam aceitos', async () => {
+  for (const [passo, esperado] of [
+    [{ t: 'contador', rotulo: 'Contas', alvo: 1 }, /Contas: 0 de 1</],
+    [{ t: 'contador', rotulo: 'Contas', alvo: 1000 }, /Contas: 0 de 1000<.*(<span class="conta "><\/span>){1000}/],
+    [{ t: 'timer', min: 20 }, /20:00/],
+    [{ t: 'timer', min: '20' }, /20:00/],
+    [{ t: 'timer', min: 0.5 }, /Iniciar 0\.5 min/],
+    [{ t: 'lista_do_dia', porDia: ['a'], listas: { _obs: 'nota', a: null } }, /class="texto-passo"><\/div>/],
+    [{ t: 'texto', titulo: null, corpo: 5 }, /class="texto-passo">5<\/div>/],
+    [{ t: 'outro' }, /Oração/],
+  ]) assert.match((await abrirRoteiro(configComPasso(passo))).$('#modal').innerHTML, esperado);
 });
