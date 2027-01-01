@@ -66,7 +66,9 @@ function avisar(arquivo, html) {
 // Fica fora da tabela o que só liga e desliga (foco, lazer, feito, fechado...) ou só é comparado: nenhum valor ali quebra.
 const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
 const ehColecao = v => typeof v === 'object' && v !== null;
-const ehTexto = v => !ehColecao(v); // número e vazio aparecem como estão
+// Um número enorme, como 1e999, é lido como Infinity: apareceria assim na tela e seria gravado de volta como null.
+const semInfinito = v => typeof v !== 'number' || Number.isFinite(v);
+const ehTexto = v => !ehColecao(v) && semInfinito(v); // número e vazio aparecem como estão
 const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
 const ehMinutos = v => ['number', 'string'].includes(typeof v) && v >= 0 && v < Infinity; // texto com número, como "20", também serve
 
@@ -139,13 +141,13 @@ const FASES = ['foco', 'pausa', 'registro'];
 // O que chaveDe() escreve. Só a forma: se a data existe no calendário não é conferido.
 // "NaN-NaN-NaN" saía de um passo com tarefaEmDias que não era número; a tarefa nunca aparece, mas recusar custaria o estado inteiro.
 const DIA_GRAVADO = /^(\d{4,}-\d\d-\d\d|NaN-NaN-NaN)$/;
-const item = campos => ({ ok: v => v !== null, erro: 'não é um objeto', campos }); // número ou texto solto não tem campos: aparece vazio
+const item = campos => ({ ok: v => v !== null && semInfinito(v), erro: 'não é um objeto', campos }); // número ou texto solto não tem campos: aparece vazio
 // Recusa só o que quebraria uma tela, uma conta ou o que a pessoa marcasse depois. O resto passa como está.
 const DIA = {
   ...objeto({
     // Numa lista, o que é marcado por nome some ao salvar. O checklist é marcado só pela posição.
     habitos: objeto({}, { ok: v => [null, 'completo', 'minimo'].includes(v), erro: 'não é "completo" nem "minimo"' }),
-    campos: objeto({}, { ...porNome({ ok: v => v === null || ['string', 'number'].includes(typeof v), erro: 'não é um texto nem um número' }), ok: v => typeof v === 'object' }),
+    campos: objeto({}, { ...porNome({ ok: v => v === null || (['string', 'number'].includes(typeof v) && semInfinito(v)), erro: 'não é um texto nem um número' }), ok: v => typeof v === 'object' }),
     lazer: objeto(),
     checklist: porNome(QUALQUER),
   }),
