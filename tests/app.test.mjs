@@ -780,3 +780,18 @@ test('cor fora do formato cai na padrão com aviso, sem perder o resto do config
     assert.equal(corDoAlmoco(app), '#3b82f6');
   }
 });
+
+test('sem conseguir criar o config de exemplo na primeira execução, o aviso não fala em erro no arquivo', async () => {
+  let cheio = true;
+  const app = await abrir({ agora: TERCA_10H, config: null, recusar: nome => nome === 'config.json' && cheio });
+  const aviso = app.$('#aviso').innerHTML;
+  assert.match(aviso, /Não consegui criar o config\.json de exemplo.*usando o padrão em memória.*disco cheio/);
+  assert.doesNotMatch(aviso, /tem um erro/);
+  assert.equal(app.ver('blocoAtual().atual.titulo'), 'Trabalho profundo');
+  assert.equal(app.arquivos['config.json'], null);
+
+  cheio = false;
+  await app.clicar('data-act="recarregar"');
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.equal(app.arquivos['config.json'], EXEMPLO);
+});
