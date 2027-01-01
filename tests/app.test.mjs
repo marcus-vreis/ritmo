@@ -1135,6 +1135,14 @@ test('bloco com título em número ou sem título ainda tem lembrete', async () 
   }
 });
 
+test('bloco de foco salvo sem a tarefa ainda tem a notificação do fim, sem undefined nem null', async () => {
+  for (const [timer, esperado] of [[FOCO_ATE_10H25, 'escrever'], [sem(FOCO_ATE_10H25, 'tarefa'), ''], [{ ...FOCO_ATE_10H25, tarefa: null }, '']]) {
+    const app = await abrir({ agora: TERCA_10H, estado: { timer } });
+    assert.equal(app.$('#aviso').innerHTML, '');
+    assert.deepEqual(app.alarmes.timer, { quandoMs: FOCO_ATE_10H25.fimTs, titulo: 'Bloco de foco concluído', corpo: `Registre o que saiu de: ${esperado}` });
+  }
+});
+
 test('timer salvo sem o horário do fim conta como terminado', async () => {
   const app = await abrir({ agora: TERCA_10H, estado: { timer: sem(FOCO_ATE_10H25, 'fimTs') } });
   assert.deepEqual(app.recusas, []);
