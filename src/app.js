@@ -727,7 +727,7 @@ function renderModal() {
     <div class="tempo-modal" id="mTimer">${M.fimTs ? mmss(M.fimTs - Date.now()) : `${esc(pad(p.min))}:00`}</div>
     <div class="linha" style="justify-content:center">${M.fimTs ? '' : `<button class="btn" data-m="timer">Iniciar ${esc(p.min)} min</button>`}</div>`;
   if (p.t === 'campo') c = `<label class="rot" style="font-size:15px;color:var(--ink)">${esc(p.rotulo)}</label><textarea id="mCampo">${esc(campos[M.i] || '')}</textarea>`;
-  if (p.t === 'lista_do_dia') { const nome = p.porDia[dataDe(M.k).getDay()]; c = `<h4>${esc(p.titulo || '')} ${esc(nome)}</h4><div class="texto-passo">${(p.listas[nome] || []).map((x, i) => `${i + 1}. ${esc(x)}`).join('\n')}</div>` }
+  if (p.t === 'lista_do_dia') { const nome = p.porDia[dataDe(M.k).getDay()]; c = `<h4>${esc(p.titulo || '')} ${esc(nome)}</h4><div class="texto-passo">${(mapa(p.listas)[nome] || []).map((x, i) => `${i + 1}. ${esc(x)}`).join('\n')}</div>` }
   if (p.t === 'contador') { const n = contado(campos[M.i]); c = `<h4>${esc(p.rotulo)}: ${n} de ${esc(p.alvo)}</h4><div class="contas">${[...Array(p.alvo)].map((_, i) => `<span class="conta ${i < n ? 'on' : ''}"></span>`).join('')}</div><div class="linha"><button class="btn" data-m="mais">+1</button><button class="btn fantasma" data-m="menos">−1</button></div>` }
   if (p.t === 'copiar') c = `<h4>Pronto</h4><p class="muted">Copie e leve para onde precisar.</p><button class="btn" data-m="copiar">Copiar como texto</button>`;
   $('#modal').innerHTML = `<div class="topo-modal"><h3>${esc(R.nome)}</h3><button class="btn peq fantasma" data-m="fechar">✕</button></div>

@@ -968,3 +968,21 @@ test('rotina de nome herdado começa o dia sem marca e guarda o que a pessoa fiz
     }
   }
 });
+
+const configComPasso = (...passos) => configCom([], { rotinas: { oracao: { nome: 'Oração', passos } } });
+const abrirRoteiro = async config => {
+  const app = await abrir({ agora: TERCA_10H, config });
+  assert.equal(app.$('#aviso').innerHTML, '', config);
+  await app.clicar('data-act="abrirRotina" data-r="oracao"');
+  return app;
+};
+
+test('lista do dia com nome herdado que o passo não traz aparece vazia', async () => {
+  for (const nome of HERDADOS) {
+    const passo = { t: 'lista_do_dia', titulo: 'Hoje:', porDia: Array(7).fill(nome), listas: {} };
+    const app = await abrirRoteiro(configComPasso(passo));
+    assert.ok(app.$('#modal').innerHTML.includes(`<h4>Hoje: ${nome}</h4><div class="texto-passo"></div>`), nome);
+    const comLista = await abrirRoteiro(configComPasso({ ...passo, listas: Object.fromEntries([[nome, ['um', 'dois']]]) }));
+    assert.ok(comLista.$('#modal').innerHTML.includes('<div class="texto-passo">1. um\n2. dois</div>'), nome);
+  }
+});
