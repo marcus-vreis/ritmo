@@ -407,6 +407,8 @@ const QUEBRAM = [
     ...['iniTs', 'fimTs'].map(campo => [{ timer: { ...FOCO_ATE_10H25, [campo]: v } }, `"timer.${campo}" não cabe em uma data: número fora do limite`]),
     [{ timer: { ...FOCO_ATE_10H25, pausado: true, restante: v } }, '"timer.restante" não cabe em uma data: número fora do limite'],
   ]),
+  // O restante é uma duração, somada ao agora: o maior instante cabe sozinho em um Date, e como duração não.
+  [{ timer: { ...FOCO_ATE_10H25, pausado: true, restante: 8.64e15 } }, '"timer.restante" não cabe em uma data: número fora do limite'],
   [{ sessoes: [SESSAO, { ...SESSAO, minutos: 1e308 }, { ...SESSAO, minutos: 1e308 }] }, '"sessoes" não tem uma soma de minutos finita'],
 ];
 
