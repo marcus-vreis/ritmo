@@ -125,13 +125,20 @@ fn copia_igual(dir: &Path, bytes: &[u8], sincronizar: &impl Fn(&fs::File) -> io:
     })
 }
 
-/// Escreve num temporário e renomeia, para não corromper o arquivo se o app fechar no meio.
 #[tauri::command]
 fn salvar_arquivo(app: AppHandle, nome: String, conteudo: String) -> Result<(), String> {
-    let p = caminho(&app, &nome)?;
+    salvar(&caminho(&app, &nome)?, &conteudo, fs::File::sync_all)
+}
+
+/// Escreve num temporário e renomeia, para não corromper o arquivo se o app fechar no meio.
+/// O temporário só toma o lugar do arquivo depois de `sincronizar` levá-lo ao disco: sem isso, uma queda de
+/// energia pode deixar o nome novo apontando para um conteúdo que nunca foi escrito.
+fn salvar(p: &Path, conteudo: &str, sincronizar: impl Fn(&fs::File) -> io::Result<()>) -> Result<(), String> {
     let tmp = p.with_extension("tmp");
-    fs::write(&tmp, conteudo).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &p).map_err(|e| e.to_string())
+    fs::File::create(&tmp)
+        .and_then(|mut f| f.write_all(conteudo.as_bytes()).and_then(|()| sincronizar(&f)))
+        .map_err(|e| e.to_string())?;
+    fs::rename(&tmp, p).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -460,6 +467,30 @@ mod testes {
         assert_eq!(*sincronizadas.borrow(), [NAO_UTF8.len() as u64; 2]);
         assert!(copiar_estado(&p.0, "2026-12-29-120000", falha).is_err());
         assert_eq!(p.arquivos(), [copia, "estado.json".to_string()]);
+    }
+
+    #[test]
+    fn o_estado_novo_so_toma_o_lugar_do_antigo_depois_de_ir_para_o_disco() {
+        let p = Pasta::com_estado(b"antigo");
+        let caminho = p.0.join("estado.json");
+        let falha = |_: &fs::File| Err(io::Error::other("disco removido"));
+        assert_eq!(salvar(&caminho, "novo estado", falha), Err("disco removido".to_string()));
+        assert_eq!(p.ler("estado.json"), b"antigo");
+
+        // Sincroniza o temporário já escrito por inteiro, com o arquivo antigo ainda no lugar.
+        let sincronizadas = std::cell::RefCell::new(vec![]);
+        let anotar = |f: &fs::File| {
+            sincronizadas.borrow_mut().push((f.metadata()?.len(), p.ler("estado.json")));
+            f.sync_all()
+        };
+        assert_eq!(salvar(&caminho, "novo estado", anotar), Ok(()));
+        assert_eq!(*sincronizadas.borrow(), [(11, b"antigo".to_vec())]);
+        assert_eq!(p.ler("estado.json"), b"novo estado");
+        assert_eq!(p.arquivos(), ["estado.json"]);
+
+        // Na primeira execução ainda não há arquivo.
+        assert_eq!(salvar(&p.0.join("config.json"), "{}", fs::File::sync_all), Ok(()));
+        assert_eq!(p.ler("config.json"), b"{}");
     }
 
     #[test]
