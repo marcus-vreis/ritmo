@@ -4,6 +4,8 @@ import { abrir, configCom, EXEMPLO } from './arnes.mjs';
 
 const TERCA_10H = '2026-12-29T10:00:00';
 const SEM_SOM = { ultimo: { som: 'nenhum' } };
+// Mensagem do Windows, como o lib.rs a repassa.
+const ARQUIVO_PRESO = 'O arquivo já está sendo usado por outro processo. (os error 32)';
 
 test('o config de exemplo abre e mostra o bloco atual e o seguinte', async () => {
   const app = await abrir({ agora: TERCA_10H });
@@ -129,6 +131,32 @@ test('config.json malformado continua avisando e usando o exemplo', async () => 
   assert.equal(app.arquivos['config.json'], '{ "semana": ');
 });
 
+test('config.json que não dá para ler avisa o motivo e usa o exemplo, sem mexer no arquivo', async () => {
+  const ansi = Uint8Array.from([0x7b, 0x22, 0xe3, 0x22, 0x7d]); // {"ã"} gravado em ANSI
+  const casos = [
+    [{ config: ansi }, /não é um texto UTF-8 válido/],
+    [{ config: configCom([ALMOCO]), falhaLeitura: { 'config.json': ARQUIVO_PRESO } }, /\(os error 32\)/],
+  ];
+  for (const [opcoes, motivo] of casos) {
+    const app = await abrir({ agora: TERCA_10H, ...opcoes });
+    assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro/);
+    assert.match(app.$('#aviso').innerHTML, motivo);
+    assert.match(app.$('#hoje').innerHTML, /Trabalho profundo/);
+    assert.equal(app.arquivos['config.json'], opcoes.config);
+  }
+
+  // O mesmo ao recarregar; corrigido o arquivo, o aviso some.
+  const app = await abrir({ agora: TERCA_10H, config: configCom([ALMOCO]) });
+  app.arquivos['config.json'] = ansi;
+  await app.clicar('data-act="recarregar"');
+  assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro.*UTF-8/);
+  assert.equal(app.arquivos['config.json'], ansi);
+  app.arquivos['config.json'] = configCom([ALMOCO]);
+  await app.clicar('data-act="recarregar"');
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.deepEqual(app.ver('blocosDe(hoje()).map(x => x.titulo)'), ['Almoço']);
+});
+
 test('sem o preset 25/5 no config, o foco começa com o primeiro que existir', async () => {
   const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([], { presets: { '40/8': [40, 8, 20] } }) });
   app.irPara('foco');
@@ -217,9 +245,6 @@ test('estado.json que não dá para ler não é sobrescrito', async () => {
   anotar(app, 'nova');
   assert.equal(app.arquivos['estado.json'], erro);
 });
-
-// Mensagem do Windows, como o lib.rs a repassa.
-const ARQUIVO_PRESO = 'O arquivo já está sendo usado por outro processo. (os error 32)';
 
 test('falha ao ler o estado.json não é tratada como arquivo corrompido, mesmo que a cópia desse certo', async () => {
   const original = JSON.stringify(backup({ tarefas: [tarefa('antiga', '2026-12-29')] }));

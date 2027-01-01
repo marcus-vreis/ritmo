@@ -95,13 +95,14 @@ function validarConfig(c) {
 const exemplo = async () => (await fetch('config.exemplo.json')).text();
 
 async function carregarConfig() {
-  let txt = await ponte.ler('config.json');
-  if (!txt) { txt = await exemplo(); await ponte.salvar('config.json', txt) }
-  txt = txt.replace(/^\uFEFF/, ''); // editores do Windows podem gravar UTF-8 com BOM, que o JSON.parse recusa
-  try { CONFIG = validarConfig(JSON.parse(txt)); avisar('config', '') }
-  catch (e) {
+  try {
+    let txt = await ponte.ler('config.json');
+    if (!txt) { txt = await exemplo(); await ponte.salvar('config.json', txt) }
+    txt = txt.replace(/^\uFEFF/, ''); // editores do Windows podem gravar UTF-8 com BOM, que o JSON.parse recusa
+    CONFIG = validarConfig(JSON.parse(txt)); avisar('config', '');
+  } catch (e) { // o Rust rejeita com texto, não com Error
     CONFIG = validarConfig(JSON.parse(await exemplo()));
-    avisar('config', `<b>Seu config.json tem um erro</b>, usando o exemplo por enquanto: ${esc(e.message)}`);
+    avisar('config', `<b>Seu config.json tem um erro</b>, usando o exemplo por enquanto: ${esc(e.message ?? e)}`);
   }
 }
 
