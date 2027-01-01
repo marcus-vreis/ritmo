@@ -1,5 +1,4 @@
-// A parte comum de varredura-config.test.mjs, varredura-semana.test.mjs e varredura-estado.test.mjs: três arquivos porque o
-// runner do Node roda os arquivos em paralelo.
+// A parte comum dos varredura-*.test.mjs: vários arquivos porque o runner do Node roda os arquivos em paralelo.
 // Varredura de forma: troca cada campo e cada contêiner do config.json e do estado.json por valores hostis,
 // abre o app e usa as telas. Campo novo no exemplo, ou que o app passe a gravar, entra sozinho.
 import assert from 'node:assert/strict';
@@ -78,6 +77,17 @@ export async function montarEstado() {
   await app.clicar('data-act="pausar"');
   return JSON.parse(app.arquivos['estado.json']);
 }
+/** O mesmo estado em cada situação de timer que não é a de montarEstado(), com a hora em que o app o gravou.
+    Parte de um bloco que nunca foi pausado: sem o `restante` que uma pausa deixaria no timer. */
+export async function situacoesDoTimer(estado) {
+  const app = await abrir({ agora: AGORA, config: CONFIG, estado: { ...estado, timer: null } }), situacoes = [];
+  const guardar = nome => situacoes.push({ nome, agora: app.ver('Date.now()'), estado: JSON.parse(app.arquivos['estado.json']) });
+  comecarFoco(app); guardar('foco');
+  app.avancar(25); guardar('registro');
+  app.enviar('#formReg'); guardar('pausa');
+  app.emitir('mini-acao', 'pausar'); guardar('pausa pausada'); // a janela não tem este botão na pausa, mas aceita o pedido do widget
+  return situacoes;
+}
 export const ehPai = v => typeof v === 'object' && v !== null;
 /** Caminho de todos os campos e contêineres, a partir da raiz. */
 function* caminhos(v, ate = []) {
@@ -112,6 +122,7 @@ function conferirAviso(aviso, caminho, valor) {
   if (ultimo === 'ctx') servem.push(`${pai}: contexto "`);
   if (ultimo === 'rotina') servem.push(`${pai}: rotina "`);
   if (valor === AUSENTE && typeof ultimo === 'number') servem.push(pai); // tirado da lista, falta nela
+  if (nome === 'timer.pausado') servem.push('"timer.restante" não é um número'); // pausado, o que falta é o restante
   if (caminho[0] === 'presets' && caminho.length === 3) servem.push(pai);
   // Sem os nomes que os blocos usam, quem está errado é o bloco que aponta para o nada.
   if (caminho.length <= 2 && ['contextos', 'rotinas'].includes(caminho[0]) && (valor === AUSENTE || caminho.length === 1)) servem.push(caminho[0] === 'contextos' ? ': contexto "' : ': rotina "');
@@ -153,13 +164,15 @@ export async function usar(app, rotina, soAgenda) {
   // O bloco salvo, se houver, termina; depois um novo.
   if (app.ver('S.timer')) {
     app.irPara('foco'); // o pausado volta
+    if (app.ver('S.timer.fase === "foco" && !S.timer.pausado')) { await app.clicar(botoes(app, 'foco', 'pausar')[0]); verTudo('foco', 'hoje') }
     while (app.ver('S.timer.fase === "foco" && !!S.timer.pausado')) await app.clicar(botoes(app, 'foco', 'pausar')[0]);
     verTudo('foco', 'hoje');
     for (let i = 0; i < 2 && app.ver('S.timer'); i++) { // fim do foco, fim da pausa
-      app.avancar(Math.max(0, app.ver('restante()')) / 60000);
+      if (app.ver('S.timer.fase') !== 'registro') app.avancar(Math.max(0, app.ver('restante()')) / 60000); // no registro não há o que esperar
       verTudo('hoje', 'foco');
       if (app.ver('S.timer?.fase') === 'registro') { app.enviar('#formReg'); verTudo('hoje', 'foco') }
     }
+    if (app.ver('S.timer')) await encerrarSalvo(app); // uma pausa pausada não termina sozinha
   }
   const tarefa = botoes(app, 'hoje', 'focarTarefa')[0];
   if (tarefa) { app.irPara('hoje'); await app.clicar(tarefa); ver('#foco') }
@@ -173,6 +186,13 @@ export async function usar(app, rotina, soAgenda) {
   for (const act of ['check', 'inboxTarefa', 'descartar']) for (const b of botoes(app, 'fechamento', act).slice(0, 1)) await app.clicar(b);
   app.$('#top0').value = 'outra de amanhã'; app.enviar('#formTop');
   verTudo('fechamento', 'semana', 'foco');
+  conferirSaidas(app);
+}
+/** Encerra, ou pula, o bloco que veio do arquivo. O registro não tem este botão. */
+async function encerrarSalvo(app) {
+  app.irPara('foco');
+  for (const b of botoes(app, 'foco', 'encerrar')) await app.clicar(b);
+  for (const aba of ['foco', 'hoje', 'semana']) { app.irPara(aba); semLixo(app.$('#' + aba).innerHTML.replace(/ data-[\w-]+="[^"]*"/g, ''), '#' + aba) }
   conferirSaidas(app);
 }
 /** O que sai da janela: notificações, perguntas, texto copiado e o arquivo gravado. */
@@ -207,6 +227,7 @@ async function provar({ config, estado, agora, rotina, caminho, valor }) {
     return 'recusado';
   }
   await usar(app, rotina, caminho[0] === 'semana');
+  if (caminho[0] === 'timer') await encerrarSalvo(await abrir({ agora, config, estado })); // usar() o leva até o fim
   return 'aceito';
 }
 
