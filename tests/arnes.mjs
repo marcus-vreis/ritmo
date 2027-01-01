@@ -4,7 +4,11 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const ler = nome => readFileSync(new URL(`../src/${nome}`, import.meta.url), 'utf8');
-const APP = ler('app.js'), MINI = ler('mini.js'), HTML = ler('index.html');
+const HTML = ler('index.html');
+// Compilados uma vez só: a varredura abre o app milhares de vezes.
+const APP = new vm.Script(ler('app.js'), { filename: 'app.js' }), MINI = new vm.Script(ler('mini.js'), { filename: 'mini.js' });
+// Num contexto do vm, cada uso de um nome global passa por um interceptador lento. Declarados assim, não passam.
+const GLOBAIS = new vm.Script('const { Array, Date, JSON, Math, Number, Object, String, document } = globalThis;');
 export const EXEMPLO = ler('config.exemplo.json');
 // O app reconhece este erro pelo texto: sai do próprio lib.rs, para os dois lados não se separarem.
 const ERRO_NAO_UTF8 = ler('../src-tauri/src/lib.rs').match(/const ERRO_NAO_UTF8: &str = "([^"]+)"/)[1];
@@ -25,6 +29,13 @@ export function lerHtml(html) {
   }
   texto(html.length);
   return { tags, valores };
+}
+
+const formatadores = new Map(); // criar um a cada data, como o toLocaleDateString faz, custa caro
+function formatador(idioma, opcoes) {
+  const chave = idioma + JSON.stringify(opcoes);
+  if (!formatadores.has(chave)) formatadores.set(chave, new Intl.DateTimeFormat(idioma, opcoes));
+  return formatadores.get(chave);
 }
 
 const ehCru = v => v === null || typeof v === 'string' || v instanceof Error || v instanceof Uint8Array;
@@ -70,10 +81,15 @@ function audioFalso(tocando) {
 export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = () => false, copiaExistente = null, falhaLeitura = {} }) {
   let relogio = new Date(agora).getTime(), tique;
   const arquivos = { 'config.json': config, 'estado.json': ehCru(estado) ? estado : JSON.stringify(estado) };
-  const alarmes = {}, eventos = {}, alertas = [], tocando = new Set(), els = new Map(), doc = elemento();
+  const alarmes = {}, eventos = {}, emitidos = {}, alertas = [], perguntas = [], copiados = [], recusas = [], tocando = new Set(), els = new Map(), doc = elemento();
 
   // Um id só existe se estiver no index.html ou em algo já renderizado.
-  const existe = id => [HTML, ...[...els.values()].map(e => e.innerHTML)].some(h => h.includes(`id="${id}"`));
+  const existe = id => {
+    const marca = `id="${id}"`;
+    if (HTML.includes(marca)) return true;
+    for (const e of els.values()) if (e.innerHTML.includes(marca)) return true;
+    return false;
+  };
   doc.querySelector = sel => {
     if (!sel.startsWith('#')) return null;
     if (!existe(sel.slice(1))) { els.delete(sel); return null }
@@ -99,34 +115,49 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
       return nome;
     },
     salvar_arquivo({ nome, conteudo }) { if (recusar(nome)) throw new Error('disco cheio'); arquivos[nome] = conteudo },
-    agendar: ({ chave, ...a }) => { alarmes[chave] = a },
+    // Os tipos da assinatura no lib.rs (u64 e String): o Tauri recusa a chamada com qualquer outro.
+    agendar({ chave, ...a }) {
+      if (!Number.isSafeInteger(a.quandoMs) || a.quandoMs < 0) throw `agendar: quandoMs ${a.quandoMs} não é um u64`;
+      for (const campo of ['titulo', 'corpo']) if (typeof a[campo] !== 'string') throw `agendar: ${campo} não é um texto`;
+      alarmes[chave] = a;
+    },
     cancelar: ({ chave }) => { delete alarmes[chave] },
   };
+  // Quem chama agendar não espera a resposta: a recusa fica anotada em `recusas`, senão sumiria.
+  const invocar = async (cmd, args) => {
+    try { return await comandos[cmd]?.(args) }
+    catch (e) { if (cmd !== 'agendar') throw e; recusas.push(e) }
+  };
+  let resposta = true;
   class DataFalsa extends Date {
     constructor(...a) { if (a.length) super(...a); else super(relogio) }
     static now() { return relogio }
+    toLocaleDateString(...a) { return isNaN(this) ? 'Invalid Date' : formatador(...a).format(this) }
   }
   const ctx = vm.createContext({
-    document: doc, Date: DataFalsa, console: { warn() { } }, confirm: () => true, alert(msg) { alertas.push(msg) },
+    document: doc, Date: DataFalsa, console: { warn() { } }, confirm(msg) { perguntas.push(msg); return resposta }, alert(msg) { alertas.push(msg) },
     AudioContext: audioFalso(tocando),
     fetch: async () => ({ text: async () => EXEMPLO }),
     setTimeout: () => 0, clearTimeout() { }, setInterval: fn => { tique = fn },
     __TAURI__: {
-      core: { invoke: async (cmd, args) => comandos[cmd]?.(args) },
-      event: { emit() { }, listen(ev, fn) { eventos[ev] = fn } },
+      core: { invoke: invocar },
+      // Entre as janelas, os dados passam por JSON.
+      event: { emit(ev, dados) { emitidos[ev] = JSON.parse(JSON.stringify(dados)) }, listen(ev, fn) { eventos[ev] = fn } },
     },
+    navigator: { clipboard: { writeText: async txt => { copiados.push(txt) } } },
   });
   ctx.window = ctx;
-  vm.runInContext(APP, ctx, { filename: 'app.js' });
   const assentar = () => new Promise(r => setImmediate(r));
+  GLOBAIS.runInContext(ctx);
+  await APP.runInContext(ctx); // a última expressão do app.js é a promessa de iniciar(): se a partida falhar, abrir() falha
   await assentar();
 
   const $ = sel => doc.querySelector(sel);
-  const clicarEm = (alvo, ouvintes) => { for (const fn of ouvintes) fn({ target: alvo, preventDefault() { } }) };
+  const clicarEm = (alvo, ouvintes) => Promise.all(ouvintes.map(fn => fn({ target: alvo, preventDefault() { } })));
   return {
-    $, arquivos, alarmes, alertas, tocando,
+    $, arquivos, alarmes, emitidos, alertas, perguntas, copiados, recusas, tocando,
     /** O que a pessoa responde nas perguntas de confirmação. */
-    responder(sim) { ctx.confirm = () => sim },
+    responder(sim) { resposta = sim },
     /** Avalia uma expressão dentro do app e devolve uma cópia simples do valor. */
     ver(expr) { const v = vm.runInContext(expr, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) },
     irPara: aba => vm.runInContext(`irPara(${JSON.stringify(aba)})`, ctx),
@@ -145,7 +176,7 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
     async clicar(html) {
       const dataset = Object.fromEntries([...html.matchAll(/data-([\w-]+)="([^"]*)"/g)].map(m => [m[1], desescapar(m[2])]));
       const el = { dataset, closest: s => s === '[data-act]' ? el : null };
-      clicarEm(el, doc.ouvintes.click); await assentar();
+      await clicarEm(el, doc.ouvintes.click); await assentar();
     },
     /** Clica num botão do roteiro guiado. */
     clicarModal(m) { clicarEm({ closest: () => ({ dataset: { m } }) }, $('#modal').ouvintes.click) },
@@ -160,7 +191,7 @@ export function abrirMini() {
     __TAURI__: { core: { invoke: async () => { } }, event: { emit() { }, listen(ev, fn) { eventos[ev] = fn } } },
   });
   ctx.window = ctx;
-  vm.runInContext(MINI, ctx, { filename: 'mini.js' });
+  MINI.runInContext(ctx);
   return { emitir: (ev, payload) => eventos[ev]({ payload }), html: () => raiz.innerHTML };
 }
 

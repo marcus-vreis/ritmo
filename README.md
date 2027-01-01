@@ -38,11 +38,12 @@ npm run build    # instalador em src-tauri/target/release/bundle/nsis/
 ## Testar
 
 ```bash
-npm test                                              # lógica da janela principal e cor no widget, com o runner do próprio Node
+npm test                                              # lógica da janela principal, widget e varredura de forma, com o runner do próprio Node
 cargo test --lib --manifest-path src-tauri/Cargo.toml  # detector de treino, leitura e cópia de segurança dos dados (Rust)
 ```
 
 `npm test` não precisa de `npm install` e não abre janela: carrega o `src/app.js` e o `src/mini.js` com DOM, relógio e Tauri simulados (`tests/arnes.mjs`).
+A varredura (`tests/varredura*.mjs`) troca cada campo do config de exemplo e de um estado gravado pelo próprio app por valores errados e passa por todas as telas: ou tudo funciona, ou o aviso diz o campo. Campo novo que uma tela use entra em `FORMA_CONFIG` ou `FORMA_ESTADO`, no `src/app.js`.
 
 ## Configurar a rotina
 
@@ -59,7 +60,22 @@ Edite e use **Ajustes → Recarregar config**, ou **Ajustes → Importar config�
 | `presets` | Durações do foco: `[foco, pausa, pausa longa a cada 4]`, em minutos. |
 | `checklistNoite`, `fechamento.rotina` | Itens e rotina da aba Fechar o dia. |
 
-Tipos de passo (`t`): `texto` (`titulo`, `corpo`), `timer` (`min`, `dica`), `campo` (`rotulo`; com `tarefaEmDias`, a resposta vira uma tarefa ★), `contador` (`rotulo`, `alvo` inteiro de 1 a 1000; a rotina só fica completa ao bater o alvo), `lista_do_dia` (`porDia` com 7 nomes, `listas`), `copiar` (copia os campos como texto).
+Tipos de passo (`t`): `texto` (`titulo`, `corpo`), `timer` (`min`, `dica`), `campo` (`rotulo`; com `tarefaEmDias`, um número, a resposta vira uma tarefa ★), `contador` (`rotulo`, `alvo` inteiro de 1 a 1000; a rotina só fica completa ao bater o alvo), `lista_do_dia` (`porDia` com 7 nomes, de domingo a sábado, e `listas`), `copiar` (copia os campos como texto).
+
+### O que é conferido ao abrir
+
+Ao abrir, recarregar ou importar, o app confere a forma de cada campo que uma tela usa. O aviso traz o caminho do campo e o que se espera dele (no config, até 4 erros por vez; no estado, o primeiro). Exemplos:
+
+```
+semana.1[0].ini: use um horário HH:MM
+semana.1[0]: contexto "estudos" não existe
+rotinas.leitura.passos[0].min: use um número de minutos maior que zero
+contextos.vida não é um objeto
+```
+
+- **`config.json` com erro**: o app usa o exemplo por enquanto e não mexe no seu arquivo. Só a `cor` inválida é trocada pela padrão, sem descartar o resto.
+- **`estado.json` com erro** (`"tarefas[2].dia" não é uma data AAAA-MM-DD`): o arquivo é copiado para `estado-corrompido-<data e hora>.json`, na mesma pasta, e o app começa do zero.
+- Campo opcional pode faltar. Num arquivo importado com erro, nada muda.
 
 ## Licença
 

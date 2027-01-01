@@ -22,7 +22,8 @@ const ponte = {
     await this.salvar(copia, await this.ler('estado.json'));
     return copia;
   },
-  agendar(chave, quandoMs, titulo, corpo) { if (TAURI) TAURI.core.invoke('agendar', { chave, quandoMs: Math.round(quandoMs), titulo, corpo }) },
+  // O Rust só aceita inteiro sem sinal e texto: com um título em número ou ausente, a notificação se perderia sem aviso.
+  agendar(chave, quandoMs, titulo, corpo) { if (TAURI) TAURI.core.invoke('agendar', { chave, quandoMs: Math.max(0, Math.round(quandoMs) || 0), titulo: String(titulo ?? ''), corpo }) },
   cancelar(chave) { if (TAURI) TAURI.core.invoke('cancelar', { chave }) },
   autostart(ligar) { return TAURI ? TAURI.core.invoke('autostart', ligar === undefined ? {} : { ligar }) : Promise.resolve(false) },
   widget(mostrar) { return TAURI ? TAURI.core.invoke('widget', mostrar === undefined ? {} : { mostrar }) : Promise.resolve(false) },
@@ -57,77 +58,153 @@ function avisar(arquivo, html) {
   $('#aviso').innerHTML = avisos.config + avisos.estado;
 }
 
+/* ---------------- forma dos arquivos ---------------- */
+// O que o config.json e o estado.json precisam ter para nenhuma tela quebrar, campo por campo, em FORMA_CONFIG e FORMA_ESTADO.
+// Uma forma é { ok, erro, campos, cada }: `ok` diz se o valor serve; `erro` completa "<campo> não é..." ou "<campo>: use...";
+// `campos` traz a forma de cada campo; `cada`, a de todos os itens de uma lista ou de um objeto indexado por nome.
+// Quando depende do próprio valor, a forma é uma função dele. Campo novo que uma tela use entra aqui.
+// Fica fora da tabela o que só liga e desliga (foco, lazer, feito, fechado...) ou só é comparado: nenhum valor ali quebra.
+const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
+const ehColecao = v => typeof v === 'object' && v !== null;
+const ehTexto = v => !ehColecao(v); // número e vazio aparecem como estão
+const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
+const ehMinutos = v => ['number', 'string'].includes(typeof v) && v >= 0 && v < Infinity; // texto com número, como "20", também serve
+
+function errosDeForma(v, forma, onde = '', erros = []) {
+  const f = typeof forma === 'function' ? forma(v) : forma, ponto = onde && onde + '.';
+  if (!f.ok(v)) erros.push({ onde, erro: f.erro });
+  else if (ehColecao(v)) {
+    const proprias = Object.keys(v); // um nome herdado, como "constructor", não conta como campo
+    for (const k in f.campos) errosDeForma(proprias.includes(k) ? v[k] : undefined, f.campos[k], ponto + k, erros);
+    if (f.cada) for (const k of proprias) errosDeForma(v[k], f.cada, Array.isArray(v) ? `${onde}[${k}]` : ponto + k, erros);
+  }
+  return erros;
+}
+const opcional = f => ({ ...f, ok: v => !v || f.ok(v) }); // ausente, null, false, 0 e "" valem como "não tem"
+const seHouver = f => ({ ...f, ok: v => v === undefined || f.ok(v) });
+const objeto = (campos, cada) => ({ ok: ehObjeto, erro: 'não é um objeto', campos, cada });
+const porNome = cada => ({ ok: ehColecao, erro: 'não é um objeto', cada }); // em lista também serve: a posição é o nome
+const lista = cada => ({ ok: Array.isArray, erro: 'não é uma lista', cada });
+const textos = (...nomes) => Object.fromEntries(nomes.map(n => [n, TEXTO]));
+const QUALQUER = { ok: () => true };
+const TEXTO = { ok: ehTexto, erro: 'não é um texto' };
+const NUMERO = { ok: ehNumero, erro: 'não é um número' };
+const HORARIO = { ok: v => typeof v === 'string' && /^\d\d:\d\d$/.test(v), erro: 'use um horário HH:MM' };
+
+const ALVO_MAX = 1000; // cada unidade é uma conta desenhada e um clique: folga para um terço ou um japamala, sem travar a tela
+// O que cada tipo de passo exige a mais. Passo de tipo desconhecido abre vazio, como antes.
+const CAMPOS_DO_PASSO = new Map([
+  ['contador', () => ({ alvo: { ok: v => Number.isInteger(v) && v >= 1 && v <= ALVO_MAX, erro: `use um número inteiro de 1 a ${ALVO_MAX}` } })],
+  ['timer', () => ({ min: { ok: v => ehMinutos(v) && v > 0, erro: 'use um número de minutos maior que zero' } })],
+  ['campo', () => ({ tarefaEmDias: { ok: v => v === undefined || ehNumero(v), erro: 'use um número de dias' } })], // null vale zero, como antes
+  ['lista_do_dia', p => ({
+    // Com um nome que não é texto, quem aponta é `cada`, com a posição.
+    porDia: { ok: v => ehColecao(v) && (!Object.values(v).every(ehTexto) || [0, 1, 2, 3, 4, 5, 6].every(d => v[d] !== undefined)), erro: 'use uma lista com 7 nomes', cada: TEXTO },
+    listas: { // só as que aparecem
+      ok: ehObjeto, erro: 'use um objeto com uma lista para cada nome',
+      campos: Object.fromEntries(ehColecao(p.porDia) ? Object.values(p.porDia).filter(ehTexto).map(nome => [nome, opcional(lista(TEXTO))]) : []),
+    },
+  })],
+]);
+const TEXTOS_DO_PASSO = textos('titulo', 'corpo', 'dica', 'rotulo', 'prefixoTarefa', 'ctxTarefa');
+const PASSO = p => objeto({ ...TEXTOS_DO_PASSO, ...CAMPOS_DO_PASSO.get(p?.t)?.(p) });
+const BLOCO = { ini: HORARIO, fim: HORARIO, ctx: { ok: v => ehTexto(v) && v !== undefined, erro: 'use o nome de um contexto' }, ...textos('titulo', 'rotina') };
+const DATA = { ok: v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v), erro: 'use uma data AAAA-MM-DD' };
+const PRESET = { // a pausa longa é opcional
+  ok: p => Array.isArray(p) && ehMinutos(p[0]) && p[0] > 0 && ehMinutos(p[1] === null ? 0 : p[1]) && ehMinutos(p[2] ?? 0),
+  erro: 'use [foco, pausa, pausa longa] em minutos',
+};
+const FORMA_CONFIG = objeto({
+  contextos: porNome(objeto(textos('nome', 'metaHoras', 'metaBlocos'))), // a cor é com descartarCores()
+  presets: opcional(porNome(PRESET)),
+  rotinas: porNome(objeto({ ...textos('nome', 'minimo'), passos: opcional(lista(PASSO)) })),
+  semana: { ...porNome(), campos: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, lista(objeto(BLOCO))])) },
+  habitos: opcional(lista(TEXTO)),
+  checklistNoite: opcional(lista(TEXTO)),
+  eventos: opcional(lista(objeto({ data: DATA, ...BLOCO }))),
+  fechamento: opcional(objeto(textos('rotina'))),
+});
+
+const FASES = ['foco', 'pausa', 'registro'];
+// O que chaveDe() escreve. Só a forma: se a data existe no calendário não é conferido.
+// "NaN-NaN-NaN" saía de um passo com tarefaEmDias que não era número; a tarefa nunca aparece, mas recusar custaria o estado inteiro.
+const DIA_GRAVADO = /^(\d{4,}-\d\d-\d\d|NaN-NaN-NaN)$/;
+const item = campos => ({ ok: v => v !== null, erro: 'não é um objeto', campos }); // número ou texto solto não tem campos: aparece vazio
+// Recusa só o que quebraria uma tela, uma conta ou o que a pessoa marcasse depois. O resto passa como está.
+const DIA = {
+  ...objeto({
+    // Numa lista, o que é marcado por nome some ao salvar. O checklist é marcado só pela posição.
+    habitos: objeto({}, { ok: v => [null, 'completo', 'minimo'].includes(v), erro: 'não é "completo" nem "minimo"' }),
+    campos: objeto({}, { ...porNome({ ok: v => v === null || ['string', 'number'].includes(typeof v), erro: 'não é um texto nem um número' }), ok: v => typeof v === 'object' }),
+    lazer: objeto(),
+    checklist: porNome(QUALQUER),
+  }),
+  ok: v => v === null || ehObjeto(v), // dia() recria
+};
+// Tarefa ou sessão sem dia nunca aparece.
+const SEM_DIA = item({ dia: TEXTO });
+const COM_DIA = item({
+  dia: { ok: v => typeof v === 'string' && DIA_GRAVADO.test(v), erro: 'não é uma data AAAA-MM-DD' },
+  id: { ok: v => typeof v === 'string', erro: 'não é um texto' },
+  migracoes: seHouver(NUMERO), ...textos('texto', 'ctx'),
+});
+const SESSAO_COM_DIA = item({ minutos: NUMERO, ...textos('ctx', 'tarefa', 'resultado') });
+const TAREFA = t => t?.dia === undefined || t.dia === null ? SEM_DIA : COM_DIA;
+const SESSAO = s => typeof s?.dia === 'string' ? SESSAO_COM_DIA : SEM_DIA;
+// O de outra fase sai em descartarTimer().
+const TIMER = T => !T || !FASES.includes(T.fase) ? QUALQUER : objeto({
+  duracaoMs: NUMERO,
+  ...(T.fase !== 'pausa' && { iniTs: NUMERO }),
+  ...(T.fase !== 'registro' && (T.pausado ? { restante: NUMERO } : { fimTs: seHouver(NUMERO) })),
+  ciclo: seHouver(NUMERO), ...textos('tarefa', 'passo', 'ctx', 'preset'),
+});
+const FORMA_ESTADO = objeto({
+  dias: seHouver(objeto({}, DIA)),
+  tarefas: seHouver(lista(TAREFA)),
+  sessoes: seHouver(lista(SESSAO)),
+  inbox: seHouver(lista(item(textos('texto')))),
+  youtube: seHouver(lista()), // o que não for um id sai em interpretarEstado()
+  ultimo: seHouver(objeto({ ciclo: seHouver(NUMERO), ...textos('tarefa', 'ctx', 'preset') })),
+  ciclosGpu: seHouver(lista(objeto({ inicioMs: NUMERO, fimMs: NUMERO, processos: lista(TEXTO) }))),
+  // A faixa do controle em Foco. Outro valor faz o WebAudio lançar ou estourar o som.
+  volume: seHouver({ ok: v => Number.isFinite(v) && v >= 0 && v <= 1, erro: 'não é um número de 0 a 1' }),
+  timer: TIMER,
+});
+
 /* ---------------- config ---------------- */
 let CONFIG;
 const cor = ctx => CONFIG.contextos[ctx]?.cor || '#9ca3af';
 const nomeCtx = ctx => CONFIG.contextos[ctx]?.nome || ctx;
 
-const ALVO_MAX = 1000; // cada unidade é uma conta desenhada e um clique: folga para um terço ou um japamala, sem travar a tela
-const ehTexto = v => typeof v !== 'object' || v === null; // número e vazio aparecem como estão
-// Recusa o que quebraria o roteiro guiado. Passo de tipo desconhecido abre vazio, como antes.
-function errosDosPassos(passos, onde) {
-  if (!passos) return [];
-  if (!Array.isArray(passos)) return [`${onde} não é uma lista`];
-  return passos.flatMap((p, i) => {
-    const aqui = `${onde}[${i}]`, erros = [];
-    if (!ehObjeto(p)) return [`${aqui} não é um objeto`];
-    for (const campo of ['titulo', 'corpo', 'dica', 'rotulo', 'prefixoTarefa', 'ctxTarefa']) if (!ehTexto(p[campo])) erros.push(`${aqui}.${campo} não é um texto`);
-    if (p.t === 'contador' && !(Number.isInteger(p.alvo) && p.alvo >= 1 && p.alvo <= ALVO_MAX)) erros.push(`${aqui}.alvo: use um número inteiro de 1 a ${ALVO_MAX}`);
-    // Texto com número, como "20", funciona aqui e nos presets.
-    if (p.t === 'timer' && !(['number', 'string'].includes(typeof p.min) && p.min > 0 && p.min < Infinity)) erros.push(`${aqui}.min: use um número de minutos maior que zero`);
-    if (p.t === 'lista_do_dia') {
-      if (!p.porDia || ehTexto(p.porDia)) return [...erros, `${aqui}.porDia: use uma lista com 7 nomes`];
-      if (!ehObjeto(p.listas)) return [...erros, `${aqui}.listas: use um objeto com uma lista para cada nome`];
-      const listas = mapa(p.listas), nomes = Object.entries(p.porDia);
-      for (const [d, nome] of nomes) if (!ehTexto(nome)) erros.push(`${aqui}.porDia[${d}] não é um texto`);
-      for (const nome of new Set(nomes.map(([, nome]) => nome).filter(ehTexto))) { // só as que aparecem
-        if (!listas[nome]) continue;
-        if (!Array.isArray(listas[nome])) erros.push(`${aqui}.listas.${nome} não é uma lista`);
-        else listas[nome].forEach((x, j) => { if (!ehTexto(x)) erros.push(`${aqui}.listas.${nome}[${j}] não é um texto`) });
-      }
-    }
-    return erros;
-  });
-}
+// Confere a forma e depois os nomes que um campo usa de outro. Lança com os primeiros erros, cada um com o caminho do campo.
 function validarConfig(c) {
-  const erros = [];
-  if (!c.contextos || !c.rotinas || !c.semana) throw new Error('faltam "contextos", "rotinas" ou "semana"');
+  const lancar = erros => { if (erros.length) throw new Error(erros.slice(0, 4).join('; ')) };
+  if (!ehObjeto(c)) throw new Error('não é um config do ritmo');
+  const faltam = ['contextos', 'rotinas', 'semana'].filter(x => !c[x]);
+  if (faltam.length) throw new Error(`falta ${faltam.map(x => `"${x}"`).join(', ')}`);
+  lancar(errosDeForma(c, FORMA_CONFIG).map(({ onde, erro }) => `${onde}${erro.startsWith('não') ? ' ' : ': '}${erro}`));
+
   for (const campo of ['contextos', 'rotinas', 'presets']) c[campo] = mapa(c[campo]);
-  for (let d = 0; d < 7; d++) {
-    const L = c.semana[d];
-    if (!Array.isArray(L)) { erros.push(`semana.${d} não é uma lista`); continue }
-    L.forEach((x, i) => {
-      if (!/^\d\d:\d\d$/.test(x.ini) || !/^\d\d:\d\d$/.test(x.fim)) erros.push(`semana.${d}[${i}]: horário inválido`);
-      if (!c.contextos[x.ctx]) erros.push(`semana.${d}[${i}]: contexto "${x.ctx}" não existe`);
-      if (x.rotina && !c.rotinas[x.rotina]) erros.push(`semana.${d}[${i}]: rotina "${x.rotina}" não existe`);
-    });
-  }
-  for (const [r, R] of Object.entries(c.rotinas)) erros.push(...errosDosPassos(R?.passos, `rotinas.${r}.passos`));
-  (c.habitos || []).forEach(h => { if (!c.rotinas[h]) erros.push(`hábito "${h}" não é uma rotina`) });
-  (c.eventos || []).forEach((x, i) => {
-    if (!/^\d{4}-\d\d-\d\d$/.test(x.data)) erros.push(`eventos[${i}]: data inválida (use AAAA-MM-DD)`);
-    if (!/^\d\d:\d\d$/.test(x.ini) || !/^\d\d:\d\d$/.test(x.fim)) erros.push(`eventos[${i}]: horário inválido`);
-    if (!c.contextos[x.ctx]) erros.push(`eventos[${i}]: contexto "${x.ctx}" não existe`);
-    if (x.rotina && !c.rotinas[x.rotina]) erros.push(`eventos[${i}]: rotina "${x.rotina}" não existe`);
-  });
+  for (const campo of ['habitos', 'checklistNoite', 'eventos']) c[campo] ||= [];
+  const erros = [];
+  const conferirNomes = (x, onde) => {
+    if (!c.contextos[x.ctx]) erros.push(`${onde}: contexto "${x.ctx}" não existe`);
+    if (x.rotina && !c.rotinas[x.rotina]) erros.push(`${onde}: rotina "${x.rotina}" não existe`);
+  };
+  for (let d = 0; d < 7; d++) c.semana[d].forEach((x, i) => conferirNomes(x, `semana.${d}[${i}]`));
+  c.eventos.forEach((x, i) => conferirNomes(x, `eventos[${i}]`));
+  c.habitos.forEach((h, i) => { if (!c.rotinas[h]) erros.push(`habitos[${i}]: hábito "${h}" não é uma rotina`) });
   const fechar = c.fechamento?.rotina;
   if (fechar && !c.rotinas[fechar]) erros.push(`fechamento: rotina "${fechar}" não existe`);
-  Object.entries(c.presets).forEach(([nome, p]) => {
-    // A pausa longa é opcional.
-    if (!Array.isArray(p) || !(p[0] > 0 && p[1] >= 0 && (p[2] ?? 0) >= 0)) erros.push(`presets.${nome}: use [foco, pausa, pausa longa] em minutos`);
-  });
-  if (erros.length) throw new Error(erros.slice(0, 4).join('; '));
+  lancar(erros);
   if (!Object.keys(c.presets).length) c.presets = mapa({ '25/5': [25, 5, 15], '50/10': [50, 10, 20] });
-  c.habitos ??= [];
-  c.checklistNoite ??= [];
-  c.eventos ??= [];
   return c;
 }
 // A cor entra no style dos elementos. Fora do formato, sai do config em memória e o contexto fica com a padrão.
 function descartarCores(c) {
   const erros = [];
   for (const [k, x] of Object.entries(c.contextos)) {
-    if (!x?.cor || (typeof x.cor === 'string' && /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(x.cor))) continue;
+    if ([undefined, null, ''].includes(x.cor) || (typeof x.cor === 'string' && /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(x.cor))) continue;
     // JSON.stringify porque um objeto pode não virar texto: {"toString":1} faria o template lançar.
     const valor = typeof x.cor === 'string' ? `"${x.cor}"` : JSON.stringify(x.cor);
     erros.push(`contextos.${k}.cor: ${valor} não é uma cor em hexadecimal, como #3b82f6`);
@@ -167,9 +244,6 @@ async function trocarConfig(txt) {
 /* ---------------- estado ---------------- */
 let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
-const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
-const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
-const FASES = ['foco', 'pausa', 'registro'];
 // Um timer de outra fase não tem tela. O tique só tiraria o que já venceu: pausado, ou com o fim no futuro, ficaria para sempre.
 function descartarTimer(e) {
   const T = e.timer;
@@ -178,58 +252,14 @@ function descartarTimer(e) {
   if (!T.pausado && !T.fimTs) return ''; // não era um bloco em andamento: nada a avisar
   return '<b>O timer salvo no seu estado.json foi descartado</b>: "timer.fase" não é "foco", "pausa" nem "registro". O resto dos dados continua como estava.';
 }
-// O que chaveDe() escreve. Só a forma: se a data existe no calendário não é conferido.
-// "NaN-NaN-NaN" sai de um passo com tarefaEmDias que não é número; a tarefa nunca aparece, mas recusar custaria o estado inteiro.
-const DIA_GRAVADO = /^(\d{4,}-\d\d-\d\d|NaN-NaN-NaN)$/;
-// Recusa só o que quebraria uma tela, uma conta ou o que a pessoa marcasse depois. O resto passa como está.
-function conferirItens(e) {
-  const exigir = (ok, campo, tipo) => { if (!ok) throw new Error(`"${campo}" não é ${tipo}`) };
-  for (const [k, d] of Object.entries(e.dias ?? {})) {
-    if (d === null) continue; // dia() recria
-    exigir(ehObjeto(d), `dias.${k}`, 'um objeto');
-    // Numa lista, o que é marcado por nome some ao salvar. O checklist é marcado só pela posição.
-    for (const c of ['habitos', 'campos', 'lazer']) exigir(ehObjeto(d[c]), `dias.${k}.${c}`, 'um objeto');
-    exigir(ehObjeto(d.checklist) || Array.isArray(d.checklist), `dias.${k}.checklist`, 'um objeto');
-    for (const [r, v] of Object.entries(d.habitos)) exigir([null, 'completo', 'minimo'].includes(v), `dias.${k}.habitos.${r}`, '"completo" nem "minimo"');
-    for (const [r, v] of Object.entries(d.campos)) exigir(typeof v === 'object', `dias.${k}.campos.${r}`, 'um objeto');
-    for (const [r, campos] of Object.entries(d.campos)) for (const [i, v] of Object.entries(campos ?? {}))
-      exigir(v === null || ['string', 'number'].includes(typeof v), `dias.${k}.campos.${r}.${i}`, 'um texto nem um número');
-  }
-  for (const lista of ['tarefas', 'sessoes', 'inbox', 'ciclosGpu'])
-    e[lista]?.forEach((x, i) => exigir(x !== null, `${lista}[${i}]`, 'um objeto'));
-  // Tarefa ou sessão sem dia nunca aparece.
-  e.tarefas?.forEach((t, i) => {
-    if (t.dia === undefined || t.dia === null) return;
-    exigir(typeof t.dia === 'string' && DIA_GRAVADO.test(t.dia), `tarefas[${i}].dia`, 'uma data AAAA-MM-DD');
-    exigir(typeof t.id === 'string', `tarefas[${i}].id`, 'um texto');
-    exigir(t.migracoes === undefined || ehNumero(t.migracoes), `tarefas[${i}].migracoes`, 'um número');
-  });
-  e.sessoes?.forEach((s, i) => { if (typeof s.dia === 'string') exigir(ehNumero(s.minutos), `sessoes[${i}].minutos`, 'um número') });
-  e.ciclosGpu?.forEach((c, i) => {
-    for (const campo of ['inicioMs', 'fimMs']) exigir(ehNumero(c[campo]), `ciclosGpu[${i}].${campo}`, 'um número');
-    exigir(Array.isArray(c.processos), `ciclosGpu[${i}].processos`, 'uma lista');
-  });
-  // A faixa do controle em Foco. Outro valor faz o WebAudio lançar ou estourar o som.
-  exigir(e.volume === undefined || (Number.isFinite(e.volume) && e.volume >= 0 && e.volume <= 1), 'volume', 'um número de 0 a 1');
-  const T = e.timer;
-  if (T && FASES.includes(T.fase)) { // o de outra fase sai em descartarTimer()
-    exigir(ehNumero(T.duracaoMs), 'timer.duracaoMs', 'um número');
-    if (T.fase !== 'pausa') exigir(ehNumero(T.iniTs), 'timer.iniTs', 'um número');
-    if (T.fase !== 'registro' && T.pausado) exigir(ehNumero(T.restante), 'timer.restante', 'um número');
-  }
-}
 // O formato que idYoutube devolve. O id entra no HTML e no endereço do vídeo.
 const ehIdYoutube = v => typeof v === 'string' && /^[\w-]{11}$/.test(v);
 // Lê o texto de um estado.json ou de um backup; lança se não for um estado do ritmo.
 function interpretarEstado(txt) {
   const e = JSON.parse(txt.replace(/^\uFEFF/, ''));
   if (!ehObjeto(e)) throw new Error('não é um estado do ritmo');
-  for (const [campo, padrao] of Object.entries(PADRAO())) {
-    if (e[campo] === undefined) continue;
-    if (Array.isArray(padrao) && !Array.isArray(e[campo])) throw new Error(`"${campo}" não é uma lista`);
-    if (ehObjeto(padrao) && !ehObjeto(e[campo])) throw new Error(`"${campo}" não é um objeto`);
-  }
-  conferirItens(e);
+  const [erro] = errosDeForma(e, FORMA_ESTADO);
+  if (erro) throw new Error(`"${erro.onde}" ${erro.erro}`);
   for (const d of Object.values(e.dias ?? {})) if (d) for (const c of ['habitos', 'campos']) d[c] = mapa(d[c]); // indexados pelo nome da rotina
   if (e.youtube) e.youtube = e.youtube.filter(ehIdYoutube); // outra coisa não toca nada: sai da lista sem recusar o resto
   return e;
@@ -349,7 +379,7 @@ function renderHoje() {
       <div class="corpo"><span class="tit" title="${esc(x.titulo)}">${esc(x.titulo)}</span><span class="acoes-bloco">${acoes}</span></div></div>`;
   }).join('');
 
-  const tarefas = S.tarefas.filter(t => t.dia === k && !t.descartada).sort((a, b) => (a.feito - b.feito) || (b.top - a.top));
+  const tarefas = S.tarefas.filter(t => t.dia === k && !t.descartada).sort((a, b) => (!!a.feito - !!b.feito) || (!!b.top - !!a.top));
   const nTop = tarefas.filter(t => t.top && !t.feito).length;
   const lista = tarefas.map(t => {
     const decidir = t.migracoes >= 3 && !t.feito;
@@ -435,7 +465,7 @@ function agendarTimer() {
   const T = S.timer;
   if (T && !T.pausado && (T.fase === 'foco' || T.fase === 'pausa'))
     ponte.agendar('timer', T.fimTs, T.fase === 'foco' ? 'Bloco de foco concluído' : 'Pausa acabou',
-      T.fase === 'foco' ? `Registre o que saiu de: ${T.tarefa}` : 'Hora de voltar.');
+      T.fase === 'foco' ? `Registre o que saiu de: ${T.tarefa ?? ''}` : 'Hora de voltar.');
   else ponte.cancelar('timer');
 }
 // O preset lembrado pode não existir mais no config.
@@ -483,6 +513,7 @@ function verificarTimer() {
 }
 
 const CIRC = 2 * Math.PI * 140;
+const voltaDoAnel = () => CIRC * (1 - (S.timer.duracaoMs > 0 ? restante() / S.timer.duracaoMs : 0)); // a pausa pode ter 0 min no config
 let formFoco = null; // escolhas do formulário antes de começar
 function renderFoco() {
   const T = S.timer, U = S.ultimo || {};
@@ -520,7 +551,7 @@ function renderFoco() {
     </div></div>`;
   } else {
     palco = `<div class="cartao"><div class="foco-palco">
-      <div class="anel ${esc(T.fase)}"><svg viewBox="0 0 300 300"><circle class="fundo" cx="150" cy="150" r="140"/><circle class="frente" data-vivo="anel" cx="150" cy="150" r="140" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC * (1 - restante() / T.duracaoMs)}"/></svg>
+      <div class="anel ${esc(T.fase)}"><svg viewBox="0 0 300 300"><circle class="fundo" cx="150" cy="150" r="140"/><circle class="frente" data-vivo="anel" cx="150" cy="150" r="140" stroke-dasharray="${CIRC}" stroke-dashoffset="${voltaDoAnel()}"/></svg>
         <div class="centro"><div class="tempo-g" data-vivo="timer">${mmss(restante())}</div><div class="fase">${T.fase === 'foco' ? 'foco' : 'pausa'}${T.pausado ? ' · pausado' : ''}</div></div></div>
       ${T.fase === 'foco' ? `<div class="intencao"><b>${esc(T.tarefa)}</b><span>1º passo: ${esc(T.passo)}</span></div>` : '<div class="intencao"><span>Levante, beba água, olhe para longe.</span></div>'}
       <div class="linha">${T.fase === 'foco' ? `<button class="btn" data-act="pausar">${T.pausado ? 'Retomar' : 'Pausar'}</button>` : ''}
@@ -532,7 +563,7 @@ function renderFoco() {
     <div class="grade"><div>${palco}</div><div>
       <div class="cartao"><h2>Hoje <span class="extra muted">${Math.floor(minHoje / 60)}h${pad(minHoje % 60)}</span></h2>
         ${sess.slice().reverse().map(s => `<div class="tarefa"><span class="ponto" style="background:${cor(s.ctx)}"></span>
-          <div class="txt"><b>${esc(s.tarefa)}</b><div class="peq muted">${s.minutos} min · ${esc(s.resultado)}</div></div></div>`).join('') || '<div class="vazio">Nenhum bloco ainda.</div>'}
+          <div class="txt"><b>${esc(s.tarefa)}</b><div class="peq muted">${s.minutos ?? 0} min · ${esc(s.resultado)}</div></div></div>`).join('') || '<div class="vazio">Nenhum bloco ainda.</div>'}
       </div></div></div>`;
 
   const f = $('#formFoco');
@@ -569,11 +600,11 @@ function renderSemana() {
     return `<tr><td>${esc(CONFIG.rotinas[r].nome)}</td>${cels}<td class="muted"><b style="color:var(--ink)">${pts}</b>/7</td></tr>`;
   }).join('');
   const horas = mapa();
-  for (const s of S.sessoes) if (s.dia >= seg && s.dia <= dias7[6]) horas[s.ctx] = (horas[s.ctx] || 0) + s.minutos / 60;
+  for (const s of S.sessoes) if (s.dia >= seg && s.dia <= dias7[6]) { const c = s.ctx ?? ''; horas[c] = (horas[c] || 0) + s.minutos / 60 }
   let lazerFeito = 0, lazerPlan = 0;
   dias7.forEach(k => blocosDe(k).forEach(x => { if (x.lazer) { lazerPlan++; if (S.dias[k]?.lazer[x.chave]) lazerFeito++ } }));
   const medida = (ctx, rotulo, v, meta, fmt) => `<div class="medida"><div class="topo"><span class="ponto" style="background:${cor(ctx)}"></span>${rotulo}<b>${fmt}</b></div>
-    <div class="barra"><div style="width:${meta ? Math.min(100, v / meta * 100) : 0}%;background:${cor(ctx)}"></div></div></div>`;
+    <div class="barra"><div style="width:${meta > 0 ? Math.min(100, v / meta * 100) : 0}%;background:${cor(ctx)}"></div></div></div>`;
   const metas = Object.entries(CONFIG.contextos).filter(([, c]) => c.metaHoras)
     .map(([k, c]) => medida(k, `${esc(c.nome)}, foco registrado`, horas[k] || 0, c.metaHoras, `${(horas[k] || 0).toFixed(1)} / ${esc(c.metaHoras)} h`)).join('');
   const outros = Object.entries(horas).filter(([k]) => !CONFIG.contextos[k]?.metaHoras)
@@ -811,7 +842,7 @@ $('#modal').addEventListener('click', e => {
   if (a === 'timer') { M.fimTs = Date.now() + passos[M.i].min * 60000; sino('inicio') }
   if (a === 'mais' || a === 'menos') { const cc = D.campos[M.r]; cc[M.i] = Math.max(0, Math.min(passos[M.i].alvo, contado(cc[M.i]) + (a === 'mais' ? 1 : -1))); salvar() }
   if (a === 'copiar') {
-    const txt = passos.map((p, i) => p.t === 'campo' ? `## ${p.rotulo}\n${D.campos[M.r][i] || ''}` : '').filter(Boolean).join('\n\n');
+    const txt = passos.map((p, i) => p.t === 'campo' ? `## ${p.rotulo ?? ''}\n${D.campos[M.r][i] || ''}` : '').filter(Boolean).join('\n\n');
     navigator.clipboard.writeText(txt).then(() => toast('Copiado.'), () => prompt('Copie:', txt));
   }
   if (a === 'completo' || a === 'minimo') {
@@ -846,7 +877,7 @@ document.addEventListener('click', async e => {
       if (!t.top && n >= 3) return toast('Já são 3 prioridades. Tire uma antes.');
       t.top = !t.top; break;
     }
-    case 'descartar': if (!confirm(`Descartar "${t.texto}"?`)) return; t.descartada = true; break;
+    case 'descartar': if (!confirm(`Descartar "${t.texto ?? ''}"?`)) return; t.descartada = true; break;
     case 'quebrar': {
       const p = prompt('Quebre em partes menores, separadas por ;', ''); if (!p) return;
       p.split(';').map(s => s.trim()).filter(Boolean).forEach(s => S.tarefas.push(novaTarefa(s, t.ctx, t.dia)));
@@ -911,7 +942,7 @@ function tick() {
   document.title = T && T.fase !== 'registro' ? `${mmss(restante())} · ritmo` : 'ritmo';
   document.querySelectorAll('[data-vivo=timer]').forEach(x => x.textContent = mmss(restante()));
   const anel = document.querySelector('[data-vivo=anel]');
-  if (anel && T) anel.setAttribute('stroke-dashoffset', CIRC * (1 - restante() / T.duracaoMs));
+  if (anel && T) anel.setAttribute('stroke-dashoffset', voltaDoAnel());
   if (M?.fimTs) {
     const mt = $('#mTimer'), r = M.fimTs - Date.now();
     if (mt) mt.textContent = mmss(r);

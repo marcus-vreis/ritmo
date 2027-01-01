@@ -378,6 +378,16 @@ const QUEBRAM = [
   ...['outro', '', 5, true, {}, ['completo']].map(v => [diaCom({ habitos: { leitura: 'minimo', revisao: v } }), '"dias.2026-12-29.habitos.revisao" não é "completo" nem "minimo"']),
   [{ sessoes: [SESSAO, null] }, '"sessoes[1]" não é um objeto'],
   ...[undefined, '25', 'x', {}].map(v => [{ sessoes: [{ ...SESSAO, minutos: v }] }, '"sessoes[0].minutos" não é um número']),
+  ...[['2026-12-29'], {}, { toString: 1 }].map(dia => [{ sessoes: [{ ...SESSAO, dia }] }, '"sessoes[0].dia" não é um texto']),
+  ...['ctx', 'tarefa', 'resultado'].map(campo => [{ sessoes: [{ ...SESSAO, [campo]: { toString: 1 } }] }, `"sessoes[0].${campo}" não é um texto`]),
+  ...['texto', 'ctx'].map(campo => [{ tarefas: [tarefa('a', '2026-12-29', { [campo]: { toString: 1 } })] }, `"tarefas[0].${campo}" não é um texto`]),
+  [{ inbox: [{ texto: { toString: 1 } }] }, '"inbox[0].texto" não é um texto'],
+  ...['tarefa', 'ctx', 'preset'].map(campo => [{ ultimo: { [campo]: { toString: 1 } } }, `"ultimo.${campo}" não é um texto`]),
+  [{ ultimo: { ciclo: '3' } }, '"ultimo.ciclo" não é um número'],
+  [{ ciclosGpu: [5] }, '"ciclosGpu[0]" não é um objeto'],
+  [{ ciclosGpu: [{ ...CICLO, processos: ['treino', { toString: 1 }] }] }, '"ciclosGpu[0].processos[1]" não é um texto'],
+  ...['tarefa', 'passo', 'ctx', 'preset'].map(campo => [{ timer: { ...FOCO_ATE_10H25, [campo]: ['x'] } }, `"timer.${campo}" não é um texto`]),
+  [{ timer: { ...FOCO_ATE_10H25, fimTs: 'x' } }, '"timer.fimTs" não é um número'],
   [{ tarefas: [null] }, '"tarefas[0]" não é um objeto'],
   ...[undefined, 5].map(id => [{ tarefas: [{ ...tarefa('a', '2026-12-29'), id }] }, '"tarefas[0].id" não é um texto']),
   [{ tarefas: [tarefa('a', '2026-12-28', { migracoes: '1' })] }, '"tarefas[0].migracoes" não é um número'],
@@ -763,7 +773,7 @@ const configComCor = cor => configCom([ALMOCO], { contextos: { vida: { nome: 'Vi
 const corDoAlmoco = app => { app.irPara('hoje'); return app.$('#hoje').innerHTML.match(/class="ponto" style="background:([^"]*)"><\/span><\/span>/)[1] };
 
 const CORES_BOAS = ['#3b82f6', '#3B82F6', '#abc', '#abcd', '#3b82f680'];
-const CORES_RUINS = [{ toString: 1 }, HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, true, {}, ['#3b82f6']];
+const CORES_RUINS = [{ toString: 1 }, HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, 0, true, false, {}, ['#3b82f6']];
 
 test('cor em hexadecimal é usada como está, e sem cor vale a padrão', async () => {
   for (const [cor, esperada] of [...CORES_BOAS.map(c => [c, c]), ...[undefined, null, ''].map(c => [c, '#9ca3af'])]) {
@@ -1018,6 +1028,8 @@ test('passo de roteiro que não abriria é apontado como erro do config, com o c
     ...[undefined, null, 'a', 5].map(porDia => [lista({ porDia }), 'porDia: use uma lista com 7 nomes']),
     ...[undefined, null, 'a', 5].map(listas => [lista({ listas }), 'listas: use um objeto com uma lista para cada nome']),
     ...['um', 5, {}].map(a => [lista({ listas: { a } }), 'listas.a não é uma lista']),
+    ...[['a'], Array(6).fill('a'), [], {}].map(porDia => [lista({ porDia }), 'porDia: use uma lista com 7 nomes']),
+    ...['amanhã', '1', true, [1], {}, { toString: 1 }].map(tarefaEmDias => [{ t: 'campo', rotulo: 'Entrega', tarefaEmDias }, 'tarefaEmDias: use um número de dias']),
     [lista({ porDia: ['a', { toString: 1 }] }), 'porDia[1] não é um texto'],
     [lista({ listas: { a: ['um', { toString: 1 }] } }), 'listas.a[1] não é um texto'],
     ...['titulo', 'corpo', 'dica', 'rotulo', 'prefixoTarefa', 'ctxTarefa'].map(campo => [{ t: 'texto', [campo]: { toString: 1 } }, `${campo} não é um texto`]),
@@ -1041,6 +1053,87 @@ test('passo de roteiro que não abriria é apontado como erro do config, com o c
   }
 });
 
+test('campo do config com o tipo errado é apontado pelo caminho, e o arquivo fica como está', async () => {
+  const semana = (d, blocos) => ({ semana: { ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(x => [x, []])), [d]: blocos } });
+  const casos = [
+    ['não é um config do ritmo', null], ['não é um config do ritmo', '[]'],
+    ['falta "semana"', { semana: null }], ['falta "contextos", "rotinas"', { contextos: undefined, rotinas: 0 }],
+    ['contextos.vida não é um objeto', { contextos: { vida: null } }],
+    ['contextos.vida.nome não é um texto', { contextos: { vida: { nome: { toString: 1 } } } }],
+    ['contextos.vida.metaHoras não é um texto', { contextos: { vida: { metaHoras: [8] } } }],
+    ['rotinas.agua não é um objeto', { rotinas: { agua: 'Água' } }],
+    ['rotinas.agua.minimo não é um texto', { rotinas: { agua: { minimo: {} } } }],
+    ['semana.3 não é uma lista', semana(3, {})],
+    ['semana.3[1] não é um objeto', semana(3, [ALMOCO, null])],
+    ['semana.3[0].ini: use um horário HH:MM', semana(3, [{ ...ALMOCO, ini: ['12:00'] }])],
+    ['semana.3[0].fim: use um horário HH:MM', semana(3, [{ ...ALMOCO, fim: '13h' }])],
+    ['semana.3[0].titulo não é um texto', semana(3, [{ ...ALMOCO, titulo: { toString: 1 } }])],
+    ['semana.3[0].ctx: use o nome de um contexto', semana(3, [{ ...ALMOCO, ctx: undefined }])],
+    ['semana.3[0].rotina não é um texto', semana(3, [{ ...ALMOCO, rotina: ['revisao'] }])],
+    ['habitos não é uma lista', { habitos: 'revisao' }], ['habitos[0] não é um texto', { habitos: [['revisao']] }],
+    ['habitos[1]: hábito "outra" não é uma rotina', { habitos: ['revisao', 'outra'] }],
+    ['eventos não é uma lista', { eventos: {} }], ['eventos[0] não é um objeto', { eventos: [null] }],
+    ['eventos[0].data: use uma data AAAA-MM-DD', { eventos: [{ ...DENTISTA, data: ['2026-12-29'] }] }],
+    ['checklistNoite[0] não é um texto', { checklistNoite: [{}] }],
+    ['fechamento não é um objeto', { fechamento: 'revisao' }],
+    ['presets não é um objeto', { presets: 25 }],
+  ];
+  for (const [motivo, extra] of casos) {
+    const config = ehTextoOuNulo(extra) ? String(extra) : configCom([], extra);
+    const app = await abrir({ agora: TERCA_10H, config });
+    const aviso = lerHtml(app.$('#aviso').innerHTML).valores.join('');
+    assert.ok(aviso.endsWith(`usando o exemplo por enquanto: ${motivo}`), `${motivo}: ${aviso}`);
+    assert.equal(app.arquivos['config.json'], config);
+  }
+});
+const ehTextoOuNulo = v => v === null || typeof v === 'string';
+
+test('campo opcional vazio vale como ausente, e a semana pode ser uma lista de 7 dias', async () => {
+  for (const vazio of [undefined, null, false, 0, '']) {
+    const extra = Object.fromEntries(['presets', 'habitos', 'checklistNoite', 'eventos', 'fechamento'].map(c => [c, vazio]));
+    const app = await abrir({ agora: TERCA_10H, config: configCom([], { ...extra, semana: Array(7).fill([ALMOCO]), rotinas: { agua: { nome: 'Água', passos: vazio } } }) });
+    assert.equal(app.$('#aviso').innerHTML, '', String(vazio));
+    assert.match(telas(app, 'hoje', 'foco', 'semana', 'fechamento'), /Almoço/);
+  }
+});
+
+test('bloco com título em número ou sem título ainda tem lembrete', async () => {
+  for (const [titulo, esperado] of [[5, '5'], [null, ''], [undefined, '']]) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([{ ...REVISAO, titulo }]) });
+    assert.deepEqual(app.recusas, []);
+    assert.equal(app.alarmes.ancora.titulo, esperado);
+  }
+});
+
+test('timer salvo sem o horário do fim conta como terminado', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: { timer: sem(FOCO_ATE_10H25, 'fimTs') } });
+  assert.deepEqual(app.recusas, []);
+  assert.equal(app.ver('S.timer.fase'), 'registro');
+});
+
+test('pausa de 0 minuto e meta que não é número não levam NaN para o desenho', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([LIVRE], {
+    presets: { '25/0': [25, 0] }, contextos: { vida: { nome: 'Vida', metaHoras: 'oito' }, lazer: { nome: 'Lazer', metaBlocos: 'três' } },
+  }) });
+  comecarFoco(app);
+  app.avancar(25);
+  app.enviar('#formReg');
+  assert.equal(app.ver('S.timer.fase'), 'pausa');
+  assert.doesNotMatch(app.$('#foco').innerHTML, /NaN|Infinity/);
+  const mini = abrirMini();
+  mini.emitir('mini', app.emitidos.mini);
+  assert.doesNotMatch(mini.html(), /NaN|Infinity/);
+  app.irPara('semana');
+  assert.doesNotMatch(app.$('#semana').innerHTML, /NaN/);
+});
+
+test('sessão sem contexto ou com minutos nulos não mostra undefined nem null', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: { sessoes: [sem(SESSAO, 'ctx'), { ...SESSAO, ctx: null, minutos: null }] } });
+  const html = telas(app, 'foco', 'semana');
+  assert.doesNotMatch(html, /undefined|null|NaN/);
+  assert.match(html, /0 min · ok/);
+});
+
 test('passos dentro da faixa abrem, e minutos em texto continuam aceitos', async () => {
   for (const [passo, esperado] of [
     [{ t: 'contador', rotulo: 'Contas', alvo: 1 }, /Contas: 0 de 1</],
@@ -1048,15 +1141,16 @@ test('passos dentro da faixa abrem, e minutos em texto continuam aceitos', async
     [{ t: 'timer', min: 20 }, /20:00/],
     [{ t: 'timer', min: '20' }, /20:00/],
     [{ t: 'timer', min: 0.5 }, /Iniciar 0\.5 min/],
-    [{ t: 'lista_do_dia', porDia: ['a'], listas: { _obs: 'nota', a: null } }, /class="texto-passo"><\/div>/],
+    [{ t: 'lista_do_dia', porDia: Array(7).fill('a'), listas: { _obs: 'nota', a: null } }, /class="texto-passo"><\/div>/],
     [{ t: 'texto', titulo: null, corpo: 5 }, /class="texto-passo">5<\/div>/],
     [{ t: 'outro' }, /Oração/],
   ]) assert.match((await abrirRoteiro(configComPasso(passo))).$('#modal').innerHTML, esperado);
 });
 
-test('tarefa com a data que o app grava quando tarefaEmDias não é número não faz recusar o estado', async () => {
-  const config = configComPasso({ t: 'campo', rotulo: 'Entrega', tarefaEmDias: 'amanhã' });
+test('tarefa com a data que o app gravava quando tarefaEmDias não era número não faz recusar o estado', async () => {
+  const config = configComPasso({ t: 'campo', rotulo: 'Entrega', tarefaEmDias: 1 });
   const app = await abrirRoteiro(config);
+  trocarPassos(app, { 0: { tarefaEmDias: 'amanhã' } }); // hoje a carga recusa; o estado.json de antes pode trazer a tarefa
   app.$('#mCampo').value = 'relatório';
   app.clicarModal('completo');
   anotar(app, 'nova');
