@@ -160,13 +160,20 @@ function interpretarBackup(txt) {
   if (faltam.length) throw new Error(`não é um backup do ritmo (falta ${faltam.map(c => `"${c}"`).join(', ')})`);
   return e;
 }
-let estadoTravado = false; // há um estado.json com problema e sem cópia: não salvar por cima
+let estadoTravado = false; // há um estado.json que não deu para ler ou copiar: não salvar por cima
+const ERRO_NAO_UTF8 = 'o arquivo não é um texto UTF-8 válido'; // o mesmo texto do lib.rs
 async function carregarEstado() {
-  let e = null;
-  try {
-    const txt = await ponte.ler('estado.json');
-    if (txt !== null) e = interpretarEstado(txt);
-  } catch (erro) { await preservarEstado(erro) }
+  let txt = null, e = null;
+  try { txt = await ponte.ler('estado.json') }
+  catch (erro) {
+    if (erro === ERRO_NAO_UTF8) await preservarEstado(erro);
+    else { // arquivo preso por outro programa, erro de disco: o conteúdo pode estar bom
+      estadoTravado = true;
+      avisar('estado', `<b>Não consegui ler seu estado.json</b>, então nada será salvo por enquanto: ${esc(erro.message ?? erro)}`);
+    }
+  }
+  try { if (txt !== null) e = interpretarEstado(txt) }
+  catch (erro) { await preservarEstado(erro) }
   S = Object.assign(PADRAO(), e);
 }
 // Guarda o arquivo original em outro antes que o próximo salvar() o substitua.

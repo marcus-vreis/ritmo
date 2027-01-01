@@ -24,6 +24,8 @@ use tauri_plugin_notification::NotificationExt;
 const ARG_MINIMIZADO: &str = "--minimizado";
 const ARQUIVOS: [&str; 2] = ["config.json", "estado.json"];
 const PREFIXO_COPIA: &str = "estado-corrompido-";
+/// O app.js reconhece este texto: só com ele uma falha de leitura quer dizer conteúdo ilegível.
+const ERRO_NAO_UTF8: &str = "o arquivo não é um texto UTF-8 válido";
 
 /// Alarmes nomeados ("timer", "ancora"). Reagendar uma chave invalida o alarme anterior dela.
 #[derive(Default)]
@@ -66,7 +68,7 @@ fn ler(p: &Path) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let bytes = fs::read(p).map_err(|e| e.to_string())?;
-    String::from_utf8(bytes).map(Some).map_err(|_| "o arquivo não é um texto UTF-8 válido".to_string())
+    String::from_utf8(bytes).map(Some).map_err(|_| ERRO_NAO_UTF8.to_string())
 }
 
 /// Guarda uma cópia do estado.json com erro antes que o app salve por cima dele e devolve o nome dela.

@@ -218,6 +218,22 @@ test('estado.json que não dá para ler não é sobrescrito', async () => {
   assert.equal(app.arquivos['estado.json'], erro);
 });
 
+// Mensagem do Windows, como o lib.rs a repassa.
+const ARQUIVO_PRESO = 'O arquivo já está sendo usado por outro processo. (os error 32)';
+
+test('falha ao ler o estado.json não é tratada como arquivo corrompido, mesmo que a cópia desse certo', async () => {
+  const original = JSON.stringify(backup({ tarefas: [tarefa('antiga', '2026-12-29')] }));
+  const app = await abrir({ agora: TERCA_10H, estado: original, falhaLeitura: { 'estado.json': ARQUIVO_PRESO } });
+  const aviso = app.$('#aviso').innerHTML;
+  assert.match(aviso, /Não consegui ler seu estado\.json.*nada será salvo.*\(os error 32\)/);
+  assert.doesNotMatch(aviso, /tem um erro|começando do zero/);
+  assert.deepEqual(copias(app), []);
+
+  anotar(app, 'nova');
+  app.avancar(24 * 60); // a virada do dia também salva
+  assert.equal(app.arquivos['estado.json'], original);
+});
+
 test('recarregar o config não apaga o aviso do estado.json', async () => {
   const app = await abrir({ agora: TERCA_10H, estado: '{', config: '{' });
   assert.match(app.$('#aviso').innerHTML, /Seu config\.json tem um erro.*Seu estado\.json tem um erro/);
