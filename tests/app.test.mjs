@@ -1041,6 +1041,43 @@ test('passo de roteiro que não abriria é apontado como erro do config, com o c
   }
 });
 
+test('bloco com título em número ou sem título ainda tem lembrete', async () => {
+  for (const [titulo, esperado] of [[5, '5'], [null, ''], [undefined, '']]) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([{ ...REVISAO, titulo }]) });
+    assert.deepEqual(app.recusas, []);
+    assert.equal(app.alarmes.ancora.titulo, esperado);
+  }
+});
+
+test('timer salvo sem o horário do fim conta como terminado', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: { timer: sem(FOCO_ATE_10H25, 'fimTs') } });
+  assert.deepEqual(app.recusas, []);
+  assert.equal(app.ver('S.timer.fase'), 'registro');
+});
+
+test('pausa de 0 minuto e meta que não é número não levam NaN para o desenho', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCom([LIVRE], {
+    presets: { '25/0': [25, 0] }, contextos: { vida: { nome: 'Vida', metaHoras: 'oito' }, lazer: { nome: 'Lazer', metaBlocos: 'três' } },
+  }) });
+  comecarFoco(app);
+  app.avancar(25);
+  app.enviar('#formReg');
+  assert.equal(app.ver('S.timer.fase'), 'pausa');
+  assert.doesNotMatch(app.$('#foco').innerHTML, /NaN|Infinity/);
+  const mini = abrirMini();
+  mini.emitir('mini', app.emitidos.mini);
+  assert.doesNotMatch(mini.html(), /NaN|Infinity/);
+  app.irPara('semana');
+  assert.doesNotMatch(app.$('#semana').innerHTML, /NaN/);
+});
+
+test('sessão sem contexto ou com minutos nulos não mostra undefined nem null', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: { sessoes: [sem(SESSAO, 'ctx'), { ...SESSAO, ctx: null, minutos: null }] } });
+  const html = telas(app, 'foco', 'semana');
+  assert.doesNotMatch(html, /undefined|null|NaN/);
+  assert.match(html, /0 min · ok/);
+});
+
 test('passos dentro da faixa abrem, e minutos em texto continuam aceitos', async () => {
   for (const [passo, esperado] of [
     [{ t: 'contador', rotulo: 'Contas', alvo: 1 }, /Contas: 0 de 1</],

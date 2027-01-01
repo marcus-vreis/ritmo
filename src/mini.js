@@ -25,7 +25,7 @@ function render() {
   if (!E) { raiz.innerHTML = `<div class="topo"><span class="m">conectando…</span>${botoes('')}</div>`; return }
   const T = E.timer;
   if (T && (T.fase === 'foco' || T.fase === 'pausa')) {
-    const r = restante(T), pct = Math.min(100, (1 - r / T.duracaoMs) * 100);
+    const r = restante(T), pct = T.duracaoMs > 0 ? Math.min(100, (1 - r / T.duracaoMs) * 100) : 100;
     raiz.innerHTML = `<div class="topo" data-tauri-drag-region><div class="tempo" data-tauri-drag-region>${mmss(r)}</div>
         <div class="info" data-tauri-drag-region><div class="fase ${T.fase}">${T.fase}${T.pausado ? ' · pausado' : ''}</div>
         <div class="l"><b>${T.fase === 'foco' ? esc(T.tarefa) : 'levante, água, olhe longe'}</b></div></div>

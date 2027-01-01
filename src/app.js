@@ -22,7 +22,8 @@ const ponte = {
     await this.salvar(copia, await this.ler('estado.json'));
     return copia;
   },
-  agendar(chave, quandoMs, titulo, corpo) { if (TAURI) TAURI.core.invoke('agendar', { chave, quandoMs: Math.round(quandoMs), titulo, corpo }) },
+  // O Rust só aceita inteiro sem sinal e texto: com um título em número ou ausente, a notificação se perderia sem aviso.
+  agendar(chave, quandoMs, titulo, corpo) { if (TAURI) TAURI.core.invoke('agendar', { chave, quandoMs: Math.max(0, Math.round(quandoMs) || 0), titulo: String(titulo ?? ''), corpo }) },
   cancelar(chave) { if (TAURI) TAURI.core.invoke('cancelar', { chave }) },
   autostart(ligar) { return TAURI ? TAURI.core.invoke('autostart', ligar === undefined ? {} : { ligar }) : Promise.resolve(false) },
   widget(mostrar) { return TAURI ? TAURI.core.invoke('widget', mostrar === undefined ? {} : { mostrar }) : Promise.resolve(false) },
@@ -349,7 +350,7 @@ function renderHoje() {
       <div class="corpo"><span class="tit" title="${esc(x.titulo)}">${esc(x.titulo)}</span><span class="acoes-bloco">${acoes}</span></div></div>`;
   }).join('');
 
-  const tarefas = S.tarefas.filter(t => t.dia === k && !t.descartada).sort((a, b) => (a.feito - b.feito) || (b.top - a.top));
+  const tarefas = S.tarefas.filter(t => t.dia === k && !t.descartada).sort((a, b) => (!!a.feito - !!b.feito) || (!!b.top - !!a.top));
   const nTop = tarefas.filter(t => t.top && !t.feito).length;
   const lista = tarefas.map(t => {
     const decidir = t.migracoes >= 3 && !t.feito;
@@ -435,7 +436,7 @@ function agendarTimer() {
   const T = S.timer;
   if (T && !T.pausado && (T.fase === 'foco' || T.fase === 'pausa'))
     ponte.agendar('timer', T.fimTs, T.fase === 'foco' ? 'Bloco de foco concluído' : 'Pausa acabou',
-      T.fase === 'foco' ? `Registre o que saiu de: ${T.tarefa}` : 'Hora de voltar.');
+      T.fase === 'foco' ? `Registre o que saiu de: ${T.tarefa ?? ''}` : 'Hora de voltar.');
   else ponte.cancelar('timer');
 }
 // O preset lembrado pode não existir mais no config.
@@ -483,6 +484,7 @@ function verificarTimer() {
 }
 
 const CIRC = 2 * Math.PI * 140;
+const voltaDoAnel = () => CIRC * (1 - (S.timer.duracaoMs > 0 ? restante() / S.timer.duracaoMs : 0)); // a pausa pode ter 0 min no config
 let formFoco = null; // escolhas do formulário antes de começar
 function renderFoco() {
   const T = S.timer, U = S.ultimo || {};
@@ -520,7 +522,7 @@ function renderFoco() {
     </div></div>`;
   } else {
     palco = `<div class="cartao"><div class="foco-palco">
-      <div class="anel ${esc(T.fase)}"><svg viewBox="0 0 300 300"><circle class="fundo" cx="150" cy="150" r="140"/><circle class="frente" data-vivo="anel" cx="150" cy="150" r="140" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC * (1 - restante() / T.duracaoMs)}"/></svg>
+      <div class="anel ${esc(T.fase)}"><svg viewBox="0 0 300 300"><circle class="fundo" cx="150" cy="150" r="140"/><circle class="frente" data-vivo="anel" cx="150" cy="150" r="140" stroke-dasharray="${CIRC}" stroke-dashoffset="${voltaDoAnel()}"/></svg>
         <div class="centro"><div class="tempo-g" data-vivo="timer">${mmss(restante())}</div><div class="fase">${T.fase === 'foco' ? 'foco' : 'pausa'}${T.pausado ? ' · pausado' : ''}</div></div></div>
       ${T.fase === 'foco' ? `<div class="intencao"><b>${esc(T.tarefa)}</b><span>1º passo: ${esc(T.passo)}</span></div>` : '<div class="intencao"><span>Levante, beba água, olhe para longe.</span></div>'}
       <div class="linha">${T.fase === 'foco' ? `<button class="btn" data-act="pausar">${T.pausado ? 'Retomar' : 'Pausar'}</button>` : ''}
@@ -532,7 +534,7 @@ function renderFoco() {
     <div class="grade"><div>${palco}</div><div>
       <div class="cartao"><h2>Hoje <span class="extra muted">${Math.floor(minHoje / 60)}h${pad(minHoje % 60)}</span></h2>
         ${sess.slice().reverse().map(s => `<div class="tarefa"><span class="ponto" style="background:${cor(s.ctx)}"></span>
-          <div class="txt"><b>${esc(s.tarefa)}</b><div class="peq muted">${s.minutos} min · ${esc(s.resultado)}</div></div></div>`).join('') || '<div class="vazio">Nenhum bloco ainda.</div>'}
+          <div class="txt"><b>${esc(s.tarefa)}</b><div class="peq muted">${s.minutos ?? 0} min · ${esc(s.resultado)}</div></div></div>`).join('') || '<div class="vazio">Nenhum bloco ainda.</div>'}
       </div></div></div>`;
 
   const f = $('#formFoco');
@@ -569,11 +571,11 @@ function renderSemana() {
     return `<tr><td>${esc(CONFIG.rotinas[r].nome)}</td>${cels}<td class="muted"><b style="color:var(--ink)">${pts}</b>/7</td></tr>`;
   }).join('');
   const horas = mapa();
-  for (const s of S.sessoes) if (s.dia >= seg && s.dia <= dias7[6]) horas[s.ctx] = (horas[s.ctx] || 0) + s.minutos / 60;
+  for (const s of S.sessoes) if (s.dia >= seg && s.dia <= dias7[6]) { const c = s.ctx ?? ''; horas[c] = (horas[c] || 0) + s.minutos / 60 }
   let lazerFeito = 0, lazerPlan = 0;
   dias7.forEach(k => blocosDe(k).forEach(x => { if (x.lazer) { lazerPlan++; if (S.dias[k]?.lazer[x.chave]) lazerFeito++ } }));
   const medida = (ctx, rotulo, v, meta, fmt) => `<div class="medida"><div class="topo"><span class="ponto" style="background:${cor(ctx)}"></span>${rotulo}<b>${fmt}</b></div>
-    <div class="barra"><div style="width:${meta ? Math.min(100, v / meta * 100) : 0}%;background:${cor(ctx)}"></div></div></div>`;
+    <div class="barra"><div style="width:${meta > 0 ? Math.min(100, v / meta * 100) : 0}%;background:${cor(ctx)}"></div></div></div>`;
   const metas = Object.entries(CONFIG.contextos).filter(([, c]) => c.metaHoras)
     .map(([k, c]) => medida(k, `${esc(c.nome)}, foco registrado`, horas[k] || 0, c.metaHoras, `${(horas[k] || 0).toFixed(1)} / ${esc(c.metaHoras)} h`)).join('');
   const outros = Object.entries(horas).filter(([k]) => !CONFIG.contextos[k]?.metaHoras)
@@ -811,7 +813,7 @@ $('#modal').addEventListener('click', e => {
   if (a === 'timer') { M.fimTs = Date.now() + passos[M.i].min * 60000; sino('inicio') }
   if (a === 'mais' || a === 'menos') { const cc = D.campos[M.r]; cc[M.i] = Math.max(0, Math.min(passos[M.i].alvo, contado(cc[M.i]) + (a === 'mais' ? 1 : -1))); salvar() }
   if (a === 'copiar') {
-    const txt = passos.map((p, i) => p.t === 'campo' ? `## ${p.rotulo}\n${D.campos[M.r][i] || ''}` : '').filter(Boolean).join('\n\n');
+    const txt = passos.map((p, i) => p.t === 'campo' ? `## ${p.rotulo ?? ''}\n${D.campos[M.r][i] || ''}` : '').filter(Boolean).join('\n\n');
     navigator.clipboard.writeText(txt).then(() => toast('Copiado.'), () => prompt('Copie:', txt));
   }
   if (a === 'completo' || a === 'minimo') {
@@ -846,7 +848,7 @@ document.addEventListener('click', async e => {
       if (!t.top && n >= 3) return toast('Já são 3 prioridades. Tire uma antes.');
       t.top = !t.top; break;
     }
-    case 'descartar': if (!confirm(`Descartar "${t.texto}"?`)) return; t.descartada = true; break;
+    case 'descartar': if (!confirm(`Descartar "${t.texto ?? ''}"?`)) return; t.descartada = true; break;
     case 'quebrar': {
       const p = prompt('Quebre em partes menores, separadas por ;', ''); if (!p) return;
       p.split(';').map(s => s.trim()).filter(Boolean).forEach(s => S.tarefas.push(novaTarefa(s, t.ctx, t.dia)));
@@ -911,7 +913,7 @@ function tick() {
   document.title = T && T.fase !== 'registro' ? `${mmss(restante())} · ritmo` : 'ritmo';
   document.querySelectorAll('[data-vivo=timer]').forEach(x => x.textContent = mmss(restante()));
   const anel = document.querySelector('[data-vivo=anel]');
-  if (anel && T) anel.setAttribute('stroke-dashoffset', CIRC * (1 - restante() / T.duracaoMs));
+  if (anel && T) anel.setAttribute('stroke-dashoffset', voltaDoAnel());
   if (M?.fimTs) {
     const mt = $('#mTimer'), r = M.fimTs - Date.now();
     if (mt) mt.textContent = mmss(r);
