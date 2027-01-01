@@ -332,6 +332,11 @@ test('importar dados para o som que estiver tocando', async () => {
 
 const DIA = { habitos: {}, campos: {}, lazer: {}, checklist: {}, fechado: false };
 const diaCom = extra => ({ dias: { '2026-12-29': { ...DIA, ...extra } } });
+const comecarFoco = app => {
+  app.irPara('foco');
+  app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
+  app.enviar('#formFoco');
+};
 const SESSAO = { dia: '2026-12-29', ini: 0, minutos: 25, ctx: 'vida', tarefa: 'escrever', passo: 'abrir', resultado: 'ok' };
 const CICLO = { inicioMs: 0, fimMs: 1, processos: [] };
 const sem = (objeto, campo) => { const o = { ...objeto }; delete o[campo]; return o };
@@ -411,6 +416,48 @@ test('o que é estranho mas não quebra continua aceito', async () => {
     await app.escolherArquivo('#impEstado', JSON.stringify(backup(extra)));
     assert.deepEqual(app.alertas, [], JSON.stringify(extra));
   }
+});
+
+test('id do YouTube que o app não geraria não vira marcação nem endereço', async () => {
+  const bom = 'aB3_-x9ZkQ0';
+  const hostis = ['"><img src=x onerror=alert(1)>', '" onload="alert(1)', "'><b>", `${bom}"`, `${bom}?x=`, '../../watch', '//exemplo.test/', `${bom}\n`, 'curto', '', 5, null, [bom], { id: bom }];
+  const conferir = app => {
+    assert.equal(app.$('#aviso').innerHTML, '');
+    assert.deepEqual(app.ver('S.youtube'), [bom]);
+    app.irPara('ajustes');
+    const lista = app.$('#ajustes').innerHTML.match(/<form id="formYt".*?<\/form>(.*?)<h2>Backup/s)[1];
+    assert.equal(lista.match(/data-act="ytDel"/g).length, 1);
+    assert.doesNotMatch(lista, /<img|<b>|onload|onerror|exemplo\.test/);
+  };
+  const youtube = [...hostis, bom, ...hostis];
+  conferir(await abrir({ agora: TERCA_10H, estado: { youtube } }));
+  const app = await abrir({ agora: TERCA_10H });
+  app.irPara('ajustes');
+  await app.escolherArquivo('#impEstado', JSON.stringify(backup({ youtube })));
+  assert.deepEqual(app.alertas, []);
+  conferir(app);
+
+  // Só hostis: o foco começa sem vídeo.
+  for (const id of hostis) {
+    const app = await abrir({ agora: TERCA_10H, estado: { youtube: [id], ultimo: { som: 'youtube' } } });
+    comecarFoco(app);
+    assert.equal(app.$('#yt').innerHTML, '', JSON.stringify(id));
+  }
+});
+
+test('id estranho que chegue à memória sai escapado nos Ajustes e no vídeo', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: { ultimo: { som: 'youtube' } } });
+  app.ver(`S.youtube = ['"><img src=x>']`);
+  app.irPara('ajustes');
+  assert.match(app.$('#ajustes').innerHTML, /&quot;&gt;&lt;img src=x&gt;/);
+  comecarFoco(app);
+  assert.match(app.$('#yt').innerHTML, /^<iframe src="[^"<>]*" allow="[^"<>]*" referrerpolicy="[^"<>]*"><\/iframe>$/);
+});
+
+test('o vídeo sorteado é o da lista', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: { youtube: ['aB3_-x9ZkQ0'], ultimo: { som: 'youtube' } } });
+  comecarFoco(app);
+  assert.match(app.$('#yt').innerHTML, /src="https:\/\/www\.youtube-nocookie\.com\/embed\/aB3_-x9ZkQ0\?autoplay=1&(amp;)?loop=1&(amp;)?playlist=aB3_-x9ZkQ0&/);
 });
 
 test('volume nos extremos do controle é aceito, e sem volume vale o padrão', async () => {

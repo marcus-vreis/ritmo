@@ -143,6 +143,8 @@ function conferirItens(e) {
     if (T.fase !== 'registro' && T.pausado) exigir(ehNumero(T.restante), 'timer.restante', 'um número');
   }
 }
+// O formato que idYoutube devolve. O id entra no HTML e no endereço do vídeo.
+const ehIdYoutube = v => typeof v === 'string' && /^[\w-]{11}$/.test(v);
 // Lê o texto de um estado.json ou de um backup; lança se não for um estado do ritmo.
 function interpretarEstado(txt) {
   const e = JSON.parse(txt.replace(/^\uFEFF/, ''));
@@ -153,6 +155,7 @@ function interpretarEstado(txt) {
     if (ehObjeto(padrao) && !ehObjeto(e[campo])) throw new Error(`"${campo}" não é um objeto`);
   }
   conferirItens(e);
+  if (e.youtube) e.youtube = e.youtube.filter(ehIdYoutube); // outra coisa não toca nada: sai da lista sem recusar o resto
   return e;
 }
 // O app sempre exporta estes três campos; sem eles, o JSON é de outra coisa.
@@ -334,12 +337,12 @@ function iniciarRuido(tipo) {
   ruido = { src, g };
 }
 function pararRuido() { if (ruido) { try { ruido.src.stop() } catch { } ruido = null } }
-function idYoutube(s) { s = String(s).trim(); const m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([\w-]{11})/); return m ? m[1] : (/^[\w-]{11}$/.test(s) ? s : null) }
+function idYoutube(s) { s = String(s).trim(); const m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([\w-]{11})/); return m ? m[1] : (ehIdYoutube(s) ? s : null) }
 function iniciarSom(som) {
   pararSom();
   if (som === 'marrom' || som === 'chuva') iniciarRuido(som);
   if (som === 'youtube' && S.youtube.length) {
-    const id = S.youtube[Math.floor(Math.random() * S.youtube.length)];
+    const id = esc(S.youtube[Math.floor(Math.random() * S.youtube.length)]);
     $('#yt').innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&loop=1&playlist=${id}&rel=0" allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
     $('#yt').classList.add('ativo');
   }
@@ -654,7 +657,7 @@ function renderAjustes() {
       <div class="cartao"><h2>YouTube no foco</h2>
         <p class="peq muted" style="margin-top:0">Cole links de vídeos longos de música ou ambiente. O app sorteia um a cada bloco e toca num cantinho, sem abrir o site.</p>
         <form id="formYt" class="linha" style="flex-wrap:nowrap"><input id="ytUrl" placeholder="https://www.youtube.com/watch?v=…"><button class="btn">Adicionar</button></form>
-        ${S.youtube.map((id, i) => `<div class="tarefa"><div class="txt peq">${id}</div><button class="btn peq fantasma" data-act="ytDel" data-i="${i}">remover</button></div>`).join('')}
+        ${S.youtube.map((id, i) => `<div class="tarefa"><div class="txt peq">${esc(id)}</div><button class="btn peq fantasma" data-act="ytDel" data-i="${i}">remover</button></div>`).join('')}
       </div>
       <div class="cartao"><h2>Backup</h2>
         <div class="linha"><button class="btn" data-act="exportar">Exportar dados</button><label class="btn">Importar dados<input type="file" id="impEstado" accept=".json" hidden></label></div></div>
