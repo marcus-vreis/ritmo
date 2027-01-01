@@ -233,7 +233,7 @@ test('o aviso aponta a cópia que o Rust escolheu quando já havia uma igual', a
 test('sem conseguir copiar o estado.json corrompido, o app não salva por cima dele', async () => {
   const original = '{ "tarefas": [';
   const app = await abrir({ agora: TERCA_10H, estado: original, recusar: nome => nome !== 'estado.json' && nome !== 'config.json' });
-  assert.match(app.$('#aviso').innerHTML, /nada será salvo/);
+  assert.match(app.$('#aviso').innerHTML, /nada será salvo por enquanto\. Para tentar de novo, saia do app pelo ícone da bandeja e abra outra vez\. Motivo: disco cheio</);
   anotar(app, 'nova');
   assert.equal(app.arquivos['estado.json'], original);
 });

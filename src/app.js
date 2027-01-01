@@ -233,6 +233,7 @@ function interpretarBackup(txt) {
   return e;
 }
 let estadoTravado = false; // há um estado.json que não deu para ler ou copiar: não salvar por cima
+const TENTAR_DE_NOVO = 'Para tentar de novo, saia do app pelo ícone da bandeja e abra outra vez.'; // fechar a janela só a esconde
 const ERRO_NAO_UTF8 = 'o arquivo não é um texto UTF-8 válido'; // o mesmo texto do lib.rs
 async function carregarEstado() {
   let txt = null, e = null;
@@ -241,7 +242,7 @@ async function carregarEstado() {
     if (erro === ERRO_NAO_UTF8) await preservarEstado(erro);
     else { // arquivo preso por outro programa, erro de disco: o conteúdo pode estar bom
       estadoTravado = true;
-      avisar('estado', `<b>Não consegui ler seu estado.json</b>, então nada será salvo por enquanto. Para tentar de novo, saia do app pelo ícone da bandeja e abra outra vez. Motivo: ${esc(erro.message ?? erro)}`);
+      avisar('estado', `<b>Não consegui ler seu estado.json</b>, então nada será salvo por enquanto. ${TENTAR_DE_NOVO} Motivo: ${esc(erro.message ?? erro)}`);
     }
   }
   try { if (txt !== null) e = interpretarEstado(txt) }
@@ -257,7 +258,7 @@ async function preservarEstado(erro) {
     avisar('estado', `<b>Seu estado.json tem um erro</b>, começando do zero por enquanto. O original está em ${esc(copia)}: ${esc(erro.message ?? erro)}`);
   } catch (falha) {
     estadoTravado = true;
-    avisar('estado', `<b>Seu estado.json tem um erro</b> e não consegui copiar o original, então nada será salvo por enquanto: ${esc(falha.message ?? falha)}`);
+    avisar('estado', `<b>Seu estado.json tem um erro</b> e não consegui copiar o original, então nada será salvo por enquanto. ${TENTAR_DE_NOVO} Motivo: ${esc(falha.message ?? falha)}`);
   }
 }
 function salvar() {
