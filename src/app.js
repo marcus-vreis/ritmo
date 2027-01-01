@@ -120,6 +120,7 @@ function conferirItens(e) {
     // Numa lista, o que é marcado por nome some ao salvar. O checklist é marcado só pela posição.
     for (const c of ['habitos', 'campos', 'lazer']) exigir(ehObjeto(d[c]), `dias.${k}.${c}`, 'um objeto');
     exigir(ehObjeto(d.checklist) || Array.isArray(d.checklist), `dias.${k}.checklist`, 'um objeto');
+    for (const [r, v] of Object.entries(d.habitos)) exigir([null, 'completo', 'minimo'].includes(v), `dias.${k}.habitos.${r}`, '"completo" nem "minimo"');
     for (const [r, v] of Object.entries(d.campos)) exigir(typeof v === 'object', `dias.${k}.campos.${r}`, 'um objeto');
   }
   for (const lista of ['tarefas', 'sessoes', 'inbox', 'ciclosGpu'])
@@ -486,7 +487,7 @@ function renderSemana() {
     let pts = 0;
     const cels = dias7.map(k => {
       const st = S.dias[k]?.habitos[r]; if (st) pts++;
-      return `<td><span class="cel ${st || (k > h ? 'futuro' : '')} ${k === h ? 'hoje' : ''}" title="${st || ''}"></span></td>`;
+      return `<td><span class="cel ${esc(st) || (k > h ? 'futuro' : '')} ${k === h ? 'hoje' : ''}" title="${esc(st)}"></span></td>`;
     }).join('');
     return `<tr><td>${esc(CONFIG.rotinas[r].nome)}</td>${cels}<td class="muted"><b style="color:var(--ink)">${pts}</b>/7</td></tr>`;
   }).join('');

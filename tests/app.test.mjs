@@ -373,6 +373,7 @@ const QUEBRAM = [
   ...['habitos', 'campos', 'lazer', 'checklist'].flatMap(campo => [undefined, null, 5, 'x'].map(v => [diaCom({ [campo]: v }), `"dias.2026-12-29.${campo}" não é um objeto`])),
   ...['habitos', 'campos', 'lazer'].map(campo => [diaCom({ [campo]: [] }), `"dias.2026-12-29.${campo}" não é um objeto`]),
   ...[5, 'x', ''].map(v => [diaCom({ campos: { revisao: v } }), '"dias.2026-12-29.campos.revisao" não é um objeto']),
+  ...['outro', '', 5, true, {}, ['completo']].map(v => [diaCom({ habitos: { leitura: 'minimo', revisao: v } }), '"dias.2026-12-29.habitos.revisao" não é "completo" nem "minimo"']),
   [{ sessoes: [SESSAO, null] }, '"sessoes[1]" não é um objeto'],
   ...[undefined, '25', 'x', {}].map(v => [{ sessoes: [{ ...SESSAO, minutos: v }] }, '"sessoes[0].minutos" não é um número']),
   [{ tarefas: [null] }, '"tarefas[0]" não é um objeto'],
@@ -418,7 +419,7 @@ test('o que é estranho mas não quebra continua aceito', async () => {
   const REGISTRO = { ...FOCO_ATE_10H25, fase: 'registro' };
   const casos = [
     { dias: { '2026-12-29': null } }, // dia() recria
-    diaCom({ checklist: [true], campos: { revisao: ['texto'], leitura: null }, habitos: { revisao: 'outro' } }),
+    diaCom({ checklist: [true], campos: { revisao: ['texto'], leitura: null }, habitos: { revisao: null, leitura: 'minimo' } }),
     { dias: { '2026-12-29': sem(DIA, 'fechado') } },
     { sessoes: [{}, 5, sem(SESSAO, 'dia'), sem(sem(SESSAO, 'tarefa'), 'resultado')] },
     { sessoes: [{ ...SESSAO, minutos: null }, SESSAO] }, // um NaN antigo é salvo como null
@@ -658,4 +659,12 @@ test('contagem de adiamentos que a migração transforma em texto não vira marc
   await naoViraMarcacao(async migracoes => telas(await abrir({
     agora: TERCA_10H, config: configCom([]), estado: { tarefas: [tarefa('antiga', ['2026-12-01'], { migracoes })] },
   }), 'hoje', 'fechamento'));
+});
+
+test('estado de hábito estranho que chegue à memória não vira marcação na Semana', async () => {
+  await naoViraMarcacao(async valor => {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO], { habitos: ['revisao'] }), estado: diaCom({}) });
+    app.ver(`S.dias['2026-12-29'].habitos.revisao = ${JSON.stringify(valor)}`);
+    return telas(app, 'hoje', 'semana');
+  });
 });
