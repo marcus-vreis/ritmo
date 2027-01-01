@@ -373,6 +373,7 @@ const QUEBRAM = [
   ...['habitos', 'campos', 'lazer', 'checklist'].flatMap(campo => [undefined, null, 5, 'x'].map(v => [diaCom({ [campo]: v }), `"dias.2026-12-29.${campo}" não é um objeto`])),
   ...['habitos', 'campos', 'lazer'].map(campo => [diaCom({ [campo]: [] }), `"dias.2026-12-29.${campo}" não é um objeto`]),
   ...[5, 'x', ''].map(v => [diaCom({ campos: { revisao: v } }), '"dias.2026-12-29.campos.revisao" não é um objeto']),
+  ...[{}, [], true].map(v => [diaCom({ campos: { revisao: { 0: 'texto', 1: 2, 2: v } } }), '"dias.2026-12-29.campos.revisao.2" não é um texto nem um número']),
   ...['outro', '', 5, true, {}, ['completo']].map(v => [diaCom({ habitos: { leitura: 'minimo', revisao: v } }), '"dias.2026-12-29.habitos.revisao" não é "completo" nem "minimo"']),
   [{ sessoes: [SESSAO, null] }, '"sessoes[1]" não é um objeto'],
   ...[undefined, '25', 'x', {}].map(v => [{ sessoes: [{ ...SESSAO, minutos: v }] }, '"sessoes[0].minutos" não é um número']),
@@ -667,4 +668,31 @@ test('estado de hábito estranho que chegue à memória não vira marcação na 
     app.ver(`S.dias['2026-12-29'].habitos.revisao = ${JSON.stringify(valor)}`);
     return telas(app, 'hoje', 'semana');
   });
+});
+
+test('texto guardado onde hoje há um contador conta como zero e não vira marcação', async () => {
+  // Acontece sem ninguém mexer no estado: basta trocar a ordem dos passos no config.
+  const config = configCom([], { rotinas: { oracao: { nome: 'Oração', passos: [{ t: 'contador', rotulo: 'Contas', alvo: 3 }] } } });
+  const abrirCom = async valor => {
+    const app = await abrir({ agora: TERCA_10H, config, estado: diaCom({ campos: { oracao: { 0: valor } } }) });
+    assert.equal(app.$('#aviso').innerHTML, '');
+    await app.clicar('data-act="abrirRotina" data-r="oracao"');
+    return app;
+  };
+  const zero = (await abrirCom(0)).$('#modal').innerHTML;
+  assert.match(zero, /Contas: 0 de 3/);
+  for (const valor of [HOSTIL, 'texto', '5', '', null]) {
+    const app = await abrirCom(valor);
+    assert.equal(app.$('#modal').innerHTML, zero, String(valor));
+    app.clicarModal('mais');
+    assert.match(app.$('#modal').innerHTML, /Contas: 1 de 3/, String(valor));
+    const outro = await abrirCom(valor);
+    outro.clicarModal('completo');
+    assert.equal(outro.ver('dia(hoje()).habitos.oracao'), 'minimo', String(valor));
+  }
+  const cheio = await abrirCom(2);
+  cheio.clicarModal('mais');
+  assert.match(cheio.$('#modal').innerHTML, /Contas: 3 de 3/);
+  cheio.clicarModal('completo');
+  assert.equal(cheio.ver('dia(hoje()).habitos.oracao'), 'completo');
 });

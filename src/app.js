@@ -122,6 +122,8 @@ function conferirItens(e) {
     exigir(ehObjeto(d.checklist) || Array.isArray(d.checklist), `dias.${k}.checklist`, 'um objeto');
     for (const [r, v] of Object.entries(d.habitos)) exigir([null, 'completo', 'minimo'].includes(v), `dias.${k}.habitos.${r}`, '"completo" nem "minimo"');
     for (const [r, v] of Object.entries(d.campos)) exigir(typeof v === 'object', `dias.${k}.campos.${r}`, 'um objeto');
+    for (const [r, campos] of Object.entries(d.campos)) for (const [i, v] of Object.entries(campos ?? {}))
+      exigir(v === null || ['string', 'number'].includes(typeof v), `dias.${k}.campos.${r}.${i}`, 'um texto nem um número');
   }
   for (const lista of ['tarefas', 'sessoes', 'inbox', 'ciclosGpu'])
     e[lista]?.forEach((x, i) => exigir(x !== null, `${lista}[${i}]`, 'um objeto'));
@@ -689,6 +691,7 @@ function renderAjustes() {
 
 /* ================= ROTINAS GUIADAS ================= */
 let M = null; // { r, k, i, fimTs }
+const contado = v => Number.isFinite(v) ? v : 0; // o passo pode ter sido de texto antes de o config mudar
 const passosDe = r => CONFIG.rotinas[r].passos || []; // uma rotina pode ser só um hábito, sem roteiro
 function abrirRotina(r, k) { M = { r, k, i: 0, fimTs: null }; renderModal(); $('#fundoModal').classList.add('ativo') }
 function fecharModal() { M = null; $('#fundoModal').classList.remove('ativo'); render() }
@@ -702,7 +705,7 @@ function renderModal() {
     <div class="linha" style="justify-content:center">${M.fimTs ? '' : `<button class="btn" data-m="timer">Iniciar ${p.min} min</button>`}</div>`;
   if (p.t === 'campo') c = `<label class="rot" style="font-size:15px;color:var(--ink)">${esc(p.rotulo)}</label><textarea id="mCampo">${esc(campos[M.i] || '')}</textarea>`;
   if (p.t === 'lista_do_dia') { const nome = p.porDia[dataDe(M.k).getDay()]; c = `<h4>${esc(p.titulo || '')} ${esc(nome)}</h4><div class="texto-passo">${(p.listas[nome] || []).map((x, i) => `${i + 1}. ${esc(x)}`).join('\n')}</div>` }
-  if (p.t === 'contador') { const n = campos[M.i] || 0; c = `<h4>${esc(p.rotulo)}: ${n} de ${p.alvo}</h4><div class="contas">${[...Array(p.alvo)].map((_, i) => `<span class="conta ${i < n ? 'on' : ''}"></span>`).join('')}</div><div class="linha"><button class="btn" data-m="mais">+1</button><button class="btn fantasma" data-m="menos">−1</button></div>` }
+  if (p.t === 'contador') { const n = contado(campos[M.i]); c = `<h4>${esc(p.rotulo)}: ${n} de ${p.alvo}</h4><div class="contas">${[...Array(p.alvo)].map((_, i) => `<span class="conta ${i < n ? 'on' : ''}"></span>`).join('')}</div><div class="linha"><button class="btn" data-m="mais">+1</button><button class="btn fantasma" data-m="menos">−1</button></div>` }
   if (p.t === 'copiar') c = `<h4>Pronto</h4><p class="muted">Copie e leve para onde precisar.</p><button class="btn" data-m="copiar">Copiar como texto</button>`;
   $('#modal').innerHTML = `<div class="topo-modal"><h3>${esc(R.nome)}</h3><button class="btn peq fantasma" data-m="fechar">✕</button></div>
     <div class="passos">${passos.map((_, i) => `<span class="${i <= M.i ? 'on' : ''}"></span>`).join('')}</div>
@@ -730,7 +733,7 @@ $('#modal').addEventListener('click', e => {
   if (a === 'prox') { M.i++; M.fimTs = null }
   if (a === 'ant') { M.i--; M.fimTs = null }
   if (a === 'timer') { M.fimTs = Date.now() + passos[M.i].min * 60000; sino('inicio') }
-  if (a === 'mais' || a === 'menos') { const cc = D.campos[M.r]; cc[M.i] = Math.max(0, Math.min(passos[M.i].alvo, (cc[M.i] || 0) + (a === 'mais' ? 1 : -1))); salvar() }
+  if (a === 'mais' || a === 'menos') { const cc = D.campos[M.r]; cc[M.i] = Math.max(0, Math.min(passos[M.i].alvo, contado(cc[M.i]) + (a === 'mais' ? 1 : -1))); salvar() }
   if (a === 'copiar') {
     const txt = passos.map((p, i) => p.t === 'campo' ? `## ${p.rotulo}\n${D.campos[M.r][i] || ''}` : '').filter(Boolean).join('\n\n');
     navigator.clipboard.writeText(txt).then(() => toast('Copiado.'), () => prompt('Copie:', txt));
@@ -738,7 +741,7 @@ $('#modal').addEventListener('click', e => {
   if (a === 'completo' || a === 'minimo') {
     let v = a;
     // Rotina com contador: completa só se bateu o alvo.
-    passos.forEach((p, i) => { if (p.t === 'contador' && v === 'completo' && (D.campos[M.r][i] || 0) < p.alvo) v = 'minimo' });
+    passos.forEach((p, i) => { if (p.t === 'contador' && v === 'completo' && contado(D.campos[M.r][i]) < p.alvo) v = 'minimo' });
     D.habitos[M.r] = v; salvar(); agendarAncora(); return fecharModal();
   }
   renderModal();
