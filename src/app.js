@@ -161,6 +161,9 @@ let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
 const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
 const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
+// O que chaveDe() escreve. Só a forma: se a data existe no calendário não é conferido.
+// "NaN-NaN-NaN" sai de um passo com tarefaEmDias que não é número; a tarefa nunca aparece, mas recusar custaria o estado inteiro.
+const DIA_GRAVADO = /^(\d{4,}-\d\d-\d\d|NaN-NaN-NaN)$/;
 // Recusa só o que quebraria uma tela, uma conta ou o que a pessoa marcasse depois. O resto passa como está.
 function conferirItens(e) {
   const exigir = (ok, campo, tipo) => { if (!ok) throw new Error(`"${campo}" não é ${tipo}`) };
@@ -179,7 +182,8 @@ function conferirItens(e) {
     e[lista]?.forEach((x, i) => exigir(x !== null, `${lista}[${i}]`, 'um objeto'));
   // Tarefa ou sessão sem dia nunca aparece.
   e.tarefas?.forEach((t, i) => {
-    if (typeof t.dia !== 'string') return;
+    if (t.dia === undefined || t.dia === null) return;
+    exigir(typeof t.dia === 'string' && DIA_GRAVADO.test(t.dia), `tarefas[${i}].dia`, 'uma data AAAA-MM-DD');
     exigir(typeof t.id === 'string', `tarefas[${i}].id`, 'um texto');
     exigir(t.migracoes === undefined || ehNumero(t.migracoes), `tarefas[${i}].migracoes`, 'um número');
   });

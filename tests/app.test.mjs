@@ -381,6 +381,7 @@ const QUEBRAM = [
   [{ tarefas: [null] }, '"tarefas[0]" não é um objeto'],
   ...[undefined, 5].map(id => [{ tarefas: [{ ...tarefa('a', '2026-12-29'), id }] }, '"tarefas[0].id" não é um texto']),
   [{ tarefas: [tarefa('a', '2026-12-28', { migracoes: '1' })] }, '"tarefas[0].migracoes" não é um número'],
+  ...[['2026-12-01'], {}, { toString: 1 }, 5, true, '', 'amanhã', '01/12/2026', '2026-12-1', '2026-12-01T10:00', '2026-12-01\n'].map(dia => [{ tarefas: [tarefa('a', dia)] }, '"tarefas[0].dia" não é uma data AAAA-MM-DD']),
   [{ inbox: [null] }, '"inbox[0]" não é um objeto'],
   [{ ciclosGpu: [null] }, '"ciclosGpu[0]" não é um objeto'],
   [{ ciclosGpu: [CICLO, sem(CICLO, 'inicioMs')] }, '"ciclosGpu[1].inicioMs" não é um número'],
@@ -426,6 +427,8 @@ test('o que é estranho mas não quebra continua aceito', async () => {
     { sessoes: [{}, 5, sem(SESSAO, 'dia'), sem(sem(SESSAO, 'tarefa'), 'resultado')] },
     { sessoes: [{ ...SESSAO, minutos: null }, SESSAO] }, // um NaN antigo é salvo como null
     { tarefas: [{}, 5, { id: 'x', dia: '2026-12-29' }, sem(tarefa('a', '2026-12-29'), 'migracoes')] },
+    { tarefas: [tarefa('a', null)] }, // como sem dia: nunca aparece
+    { tarefas: [tarefa('a', '2026-02-31'), tarefa('b', 'NaN-NaN-NaN')] }, // a segunda é o que o próprio app grava com um tarefaEmDias que não é número
     { inbox: [{}, 5], youtube: [null, 5] },
     { ciclosGpu: [{ ...CICLO, inicioMs: null }] },
     ...['x', {}, 0].map(timer => ({ timer })), // o primeiro tique descarta
@@ -656,11 +659,12 @@ test('id de tarefa não vira marcação, e os botões continuam achando a tarefa
   assert.deepEqual(app.ver('S.tarefas.map(t => t.feito)'), [false, true]);
 });
 
-test('contagem de adiamentos que a migração transforma em texto não vira marcação', async () => {
-  // Com o dia numa lista a tarefa não é conferida na carga, mas a comparação de datas a traz para hoje.
-  await naoViraMarcacao(async migracoes => telas(await abrir({
-    agora: TERCA_10H, config: configCom([]), estado: { tarefas: [tarefa('antiga', ['2026-12-01'], { migracoes })] },
-  }), 'hoje', 'fechamento'));
+test('contagem de adiamentos estranha que chegue à memória não vira marcação', async () => {
+  await naoViraMarcacao(async migracoes => {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([]), estado: { tarefas: [tarefa('antiga', '2026-12-01')] } });
+    app.ver(`S.tarefas[0].migracoes = ${JSON.stringify(migracoes)}`);
+    return telas(app, 'hoje', 'fechamento');
+  });
 });
 
 test('estado de hábito estranho que chegue à memória não vira marcação na Semana', async () => {
@@ -831,7 +835,7 @@ async function percorrer(m, agora, timer) {
     tarefas: [
       tarefa(m('tarefa.texto'), '2026-12-29', { id: m('tarefa.id'), ctx: m('tarefa.ctx') }),
       tarefa(m('adiada.texto'), '2026-12-29', { id: m('adiada.id'), migracoes: 3 }),
-      tarefa(m('migrada.texto'), ['2026-12-01'], { id: m('migrada.id'), migracoes: m('migrada.migracoes') }),
+      tarefa(m('migrada.texto'), '2026-12-01', { id: m('migrada.id') }),
       tarefa(m('amanha.texto'), '2026-12-30', { top: true }),
     ],
     sessoes: [{ ...SESSAO, ctx: m('sessao.ctx'), tarefa: m('sessao.tarefa'), passo: m('sessao.passo'), resultado: m('sessao.resultado') }],
@@ -850,6 +854,7 @@ async function percorrer(m, agora, timer) {
   });
   const app = await abrir({ agora, config, estado });
   trocarPassos(app, { 1: { min: m('timer.min') }, 3: { alvo: m('contador.alvo') } });
+  app.ver(`S.tarefas[2].migracoes = ${JSON.stringify(m('migrada.migracoes'))}`);
   const gpu = { nome: m('gpu.nome'), uso: 90, processos: [{ nome: m('gpu.processo'), pid: 1, vram: null }] };
   const leitura = amostra(16e9, { ponto: m('disco.ponto'), livre: 25, total: 100 });
   app.emitir('sistema', [{ ...leitura, gpus: [{ ...leitura.gpus[0], ...gpu }] }, false]);
@@ -1037,4 +1042,16 @@ test('passos dentro da faixa abrem, e minutos em texto continuam aceitos', async
     [{ t: 'texto', titulo: null, corpo: 5 }, /class="texto-passo">5<\/div>/],
     [{ t: 'outro' }, /Oração/],
   ]) assert.match((await abrirRoteiro(configComPasso(passo))).$('#modal').innerHTML, esperado);
+});
+
+test('tarefa com a data que o app grava quando tarefaEmDias não é número não faz recusar o estado', async () => {
+  const config = configComPasso({ t: 'campo', rotulo: 'Entrega', tarefaEmDias: 'amanhã' });
+  const app = await abrirRoteiro(config);
+  app.$('#mCampo').value = 'relatório';
+  app.clicarModal('completo');
+  anotar(app, 'nova');
+  assert.equal(app.ver('S.tarefas[0].dia'), 'NaN-NaN-NaN');
+  const outro = await abrir({ agora: TERCA_10H, config, estado: app.arquivos['estado.json'] });
+  assert.equal(outro.$('#aviso').innerHTML, '');
+  assert.deepEqual(textos(outro), ['relatório', 'nova']);
 });
