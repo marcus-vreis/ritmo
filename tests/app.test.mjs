@@ -757,13 +757,13 @@ test('cor em hexadecimal é usada como está, e sem cor vale a padrão', async (
 });
 
 test('cor fora do formato cai na padrão com aviso, sem perder o resto do config nem mexer no arquivo', async () => {
-  for (const cor of [HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, true, {}, ['#3b82f6']]) {
-    const config = configComCor(cor);
+  for (const cor of [{ toString: 1 }, HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, true, {}, ['#3b82f6']]) {
+    const config = configComCor(cor), mostrado = typeof cor === 'string' ? `"${cor}"` : JSON.stringify(cor);
     const conferir = app => {
       const { tags, valores } = lerHtml(app.$('#aviso').innerHTML);
       assert.deepEqual(tags, ['div class', 'b', '/b', '/div'], config);
       assert.match(valores.join(''), /Seu config\.json tem um erro, usando a cor padrão.*contextos\.vida\.cor/);
-      assert.ok(valores.join('').includes(String(cor)), config);
+      assert.ok(valores.join('').includes(`contextos.vida.cor: ${mostrado} não é`), config);
       assert.equal(corDoAlmoco(app), '#9ca3af');
       assert.deepEqual(app.ver('blocosDe(hoje()).map(x => x.titulo)'), ['Almoço']); // o config é o da pessoa, não o exemplo
       assert.equal(app.arquivos['config.json'], config);

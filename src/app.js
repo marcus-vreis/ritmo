@@ -97,7 +97,9 @@ function descartarCores(c) {
   const erros = [];
   for (const [k, x] of Object.entries(c.contextos)) {
     if (!x?.cor || (typeof x.cor === 'string' && /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(x.cor))) continue;
-    erros.push(`contextos.${k}.cor: "${x.cor}" não é uma cor em hexadecimal, como #3b82f6`);
+    // JSON.stringify porque um objeto pode não virar texto: {"toString":1} faria o template lançar.
+    const valor = typeof x.cor === 'string' ? `"${x.cor}"` : JSON.stringify(x.cor);
+    erros.push(`contextos.${k}.cor: ${valor} não é uma cor em hexadecimal, como #3b82f6`);
     x.cor = undefined;
   }
   return erros.slice(0, 4).join('; ');
