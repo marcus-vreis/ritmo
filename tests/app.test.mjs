@@ -941,3 +941,30 @@ test('contexto ou rotina de nome herdado que o config não declara é apontado c
     assert.equal(app.arquivos['config.json'], config);
   }
 });
+
+test('rotina de nome herdado começa o dia sem marca e guarda o que a pessoa fizer', async () => {
+  for (const nome of HERDADOS) {
+    const config = configCom([{ ...REVISAO, rotina: nome }], {
+      rotinas: Object.fromEntries([[nome, { nome: 'Revisão', minimo: 'Uma linha.', passos: [{ t: 'campo', rotulo: 'Como foi?' }] }]]), habitos: [nome],
+    });
+    const feitos = app => { app.irPara('semana'); return app.$('#semana').innerHTML.match(/<b style="color:var\(--ink\)">(\d)<\/b>\/7/)[1] };
+    // Num dia novo e num que já veio do estado.json.
+    for (const estado of [null, diaCom({})]) {
+      const app = await abrir({ agora: TERCA_10H, config, estado });
+      assert.equal(app.alarmes.ancora?.titulo, 'Revisão do dia', nome);
+      assert.equal(feitos(app), '0', nome);
+      app.irPara('hoje');
+      await app.clicar(app.$('#hoje').innerHTML.match(/<button[^>]*data-act="abrirRotina"[^>]*>/)[0]);
+      app.$('#mCampo').value = 'bem';
+      app.clicarModal('completo');
+      assert.equal(feitos(app), '1', nome);
+      assert.equal(app.alarmes.ancora, undefined);
+
+      const outro = await abrir({ agora: TERCA_10H, config, estado: app.arquivos['estado.json'] });
+      assert.equal(outro.$('#aviso').innerHTML, '');
+      assert.equal(feitos(outro), '1', nome);
+      await outro.clicar(`data-act="abrirRotina" data-r="${nome}"`);
+      assert.match(outro.$('#modal').innerHTML, />bem<\/textarea>/, nome);
+    }
+  }
+});

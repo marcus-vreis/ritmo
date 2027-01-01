@@ -181,6 +181,7 @@ function interpretarEstado(txt) {
     if (ehObjeto(padrao) && !ehObjeto(e[campo])) throw new Error(`"${campo}" não é um objeto`);
   }
   conferirItens(e);
+  for (const d of Object.values(e.dias ?? {})) if (d) for (const c of ['habitos', 'campos']) d[c] = mapa(d[c]); // indexados pelo nome da rotina
   if (e.youtube) e.youtube = e.youtube.filter(ehIdYoutube); // outra coisa não toca nada: sai da lista sem recusar o resto
   return e;
 }
@@ -223,7 +224,7 @@ function salvar() {
   if (estadoTravado) return;
   ponte.salvar('estado.json', JSON.stringify(S)).catch(err => toast('Erro ao salvar: ' + err));
 }
-function dia(k) { return S.dias[k] ??= { habitos: {}, campos: {}, lazer: {}, checklist: {}, fechado: false } }
+function dia(k) { return S.dias[k] ??= { habitos: mapa(), campos: mapa(), lazer: {}, checklist: {}, fechado: false } }
 // Blocos da semana-tipo mais os eventos com data daquele dia, em ordem de horário.
 // `chave` identifica o bloco no estado (lazer marcado) e não muda quando entra ou sai um evento.
 function blocosDe(k) {
