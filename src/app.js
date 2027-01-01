@@ -58,77 +58,104 @@ function avisar(arquivo, html) {
   $('#aviso').innerHTML = avisos.config + avisos.estado;
 }
 
+/* ---------------- forma dos arquivos ---------------- */
+// O que o config.json precisa ter para nenhuma tela quebrar, campo por campo, em FORMA_CONFIG.
+// Uma forma é { ok, erro, campos, cada }: `ok` diz se o valor serve; `erro` completa "<campo> não é..." ou "<campo>: use...";
+// `campos` traz a forma de cada campo; `cada`, a de todos os itens de uma lista ou de um objeto indexado por nome.
+// Quando depende do próprio valor, a forma é uma função dele. Campo novo que uma tela use entra aqui.
+// Fica fora da tabela o que só liga e desliga (foco, lazer, feito, fechado...) ou só é comparado: nenhum valor ali quebra.
+const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
+const ehColecao = v => typeof v === 'object' && v !== null;
+const ehTexto = v => !ehColecao(v); // número e vazio aparecem como estão
+const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
+const ehMinutos = v => ['number', 'string'].includes(typeof v) && v >= 0 && v < Infinity; // texto com número, como "20", também serve
+
+function errosDeForma(v, forma, onde = '', erros = []) {
+  const f = typeof forma === 'function' ? forma(v) : forma, ponto = onde && onde + '.';
+  if (!f.ok(v)) erros.push({ onde, erro: f.erro });
+  else if (ehColecao(v)) {
+    const proprias = Object.keys(v); // um nome herdado, como "constructor", não conta como campo
+    for (const k in f.campos) errosDeForma(proprias.includes(k) ? v[k] : undefined, f.campos[k], ponto + k, erros);
+    if (f.cada) for (const k of proprias) errosDeForma(v[k], f.cada, Array.isArray(v) ? `${onde}[${k}]` : ponto + k, erros);
+  }
+  return erros;
+}
+const opcional = f => ({ ...f, ok: v => !v || f.ok(v) }); // ausente, null, false, 0 e "" valem como "não tem"
+const objeto = (campos, cada) => ({ ok: ehObjeto, erro: 'não é um objeto', campos, cada });
+const porNome = cada => ({ ok: ehColecao, erro: 'não é um objeto', cada }); // em lista também serve: a posição é o nome
+const lista = cada => ({ ok: Array.isArray, erro: 'não é uma lista', cada });
+const textos = (...nomes) => Object.fromEntries(nomes.map(n => [n, TEXTO]));
+const TEXTO = { ok: ehTexto, erro: 'não é um texto' };
+const HORARIO = { ok: v => typeof v === 'string' && /^\d\d:\d\d$/.test(v), erro: 'use um horário HH:MM' };
+
+const ALVO_MAX = 1000; // cada unidade é uma conta desenhada e um clique: folga para um terço ou um japamala, sem travar a tela
+// O que cada tipo de passo exige a mais. Passo de tipo desconhecido abre vazio, como antes.
+const CAMPOS_DO_PASSO = new Map([
+  ['contador', () => ({ alvo: { ok: v => Number.isInteger(v) && v >= 1 && v <= ALVO_MAX, erro: `use um número inteiro de 1 a ${ALVO_MAX}` } })],
+  ['timer', () => ({ min: { ok: v => ehMinutos(v) && v > 0, erro: 'use um número de minutos maior que zero' } })],
+  ['campo', () => ({ tarefaEmDias: { ok: v => v === undefined || ehNumero(v), erro: 'use um número de dias' } })], // null vale zero, como antes
+  ['lista_do_dia', p => ({
+    // Com um nome que não é texto, quem aponta é `cada`, com a posição.
+    porDia: { ok: v => ehColecao(v) && (!Object.values(v).every(ehTexto) || [0, 1, 2, 3, 4, 5, 6].every(d => v[d] !== undefined)), erro: 'use uma lista com 7 nomes', cada: TEXTO },
+    listas: { // só as que aparecem
+      ok: ehObjeto, erro: 'use um objeto com uma lista para cada nome',
+      campos: Object.fromEntries(ehColecao(p.porDia) ? Object.values(p.porDia).filter(ehTexto).map(nome => [nome, opcional(lista(TEXTO))]) : []),
+    },
+  })],
+]);
+const TEXTOS_DO_PASSO = textos('titulo', 'corpo', 'dica', 'rotulo', 'prefixoTarefa', 'ctxTarefa');
+const PASSO = p => objeto({ ...TEXTOS_DO_PASSO, ...CAMPOS_DO_PASSO.get(p?.t)?.(p) });
+const BLOCO = { ini: HORARIO, fim: HORARIO, ctx: { ok: v => ehTexto(v) && v !== undefined, erro: 'use o nome de um contexto' }, ...textos('titulo', 'rotina') };
+const DATA = { ok: v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v), erro: 'use uma data AAAA-MM-DD' };
+const PRESET = { // a pausa longa é opcional
+  ok: p => Array.isArray(p) && ehMinutos(p[0]) && p[0] > 0 && ehMinutos(p[1] === null ? 0 : p[1]) && ehMinutos(p[2] ?? 0),
+  erro: 'use [foco, pausa, pausa longa] em minutos',
+};
+const FORMA_CONFIG = objeto({
+  contextos: porNome(objeto(textos('nome', 'metaHoras', 'metaBlocos'))), // a cor é com descartarCores()
+  presets: opcional(porNome(PRESET)),
+  rotinas: porNome(objeto({ ...textos('nome', 'minimo'), passos: opcional(lista(PASSO)) })),
+  semana: { ...porNome(), campos: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, lista(objeto(BLOCO))])) },
+  habitos: opcional(lista(TEXTO)),
+  checklistNoite: opcional(lista(TEXTO)),
+  eventos: opcional(lista(objeto({ data: DATA, ...BLOCO }))),
+  fechamento: opcional(objeto(textos('rotina'))),
+});
+
 /* ---------------- config ---------------- */
 let CONFIG;
 const cor = ctx => CONFIG.contextos[ctx]?.cor || '#9ca3af';
 const nomeCtx = ctx => CONFIG.contextos[ctx]?.nome || ctx;
 
-const ALVO_MAX = 1000; // cada unidade é uma conta desenhada e um clique: folga para um terço ou um japamala, sem travar a tela
-const ehTexto = v => typeof v !== 'object' || v === null; // número e vazio aparecem como estão
-// Recusa o que quebraria o roteiro guiado. Passo de tipo desconhecido abre vazio, como antes.
-function errosDosPassos(passos, onde) {
-  if (!passos) return [];
-  if (!Array.isArray(passos)) return [`${onde} não é uma lista`];
-  return passos.flatMap((p, i) => {
-    const aqui = `${onde}[${i}]`, erros = [];
-    if (!ehObjeto(p)) return [`${aqui} não é um objeto`];
-    for (const campo of ['titulo', 'corpo', 'dica', 'rotulo', 'prefixoTarefa', 'ctxTarefa']) if (!ehTexto(p[campo])) erros.push(`${aqui}.${campo} não é um texto`);
-    if (p.t === 'contador' && !(Number.isInteger(p.alvo) && p.alvo >= 1 && p.alvo <= ALVO_MAX)) erros.push(`${aqui}.alvo: use um número inteiro de 1 a ${ALVO_MAX}`);
-    // Texto com número, como "20", funciona aqui e nos presets.
-    if (p.t === 'timer' && !(['number', 'string'].includes(typeof p.min) && p.min > 0 && p.min < Infinity)) erros.push(`${aqui}.min: use um número de minutos maior que zero`);
-    if (p.t === 'lista_do_dia') {
-      if (!p.porDia || ehTexto(p.porDia)) return [...erros, `${aqui}.porDia: use uma lista com 7 nomes`];
-      if (!ehObjeto(p.listas)) return [...erros, `${aqui}.listas: use um objeto com uma lista para cada nome`];
-      const listas = mapa(p.listas), nomes = Object.entries(p.porDia);
-      for (const [d, nome] of nomes) if (!ehTexto(nome)) erros.push(`${aqui}.porDia[${d}] não é um texto`);
-      for (const nome of new Set(nomes.map(([, nome]) => nome).filter(ehTexto))) { // só as que aparecem
-        if (!listas[nome]) continue;
-        if (!Array.isArray(listas[nome])) erros.push(`${aqui}.listas.${nome} não é uma lista`);
-        else listas[nome].forEach((x, j) => { if (!ehTexto(x)) erros.push(`${aqui}.listas.${nome}[${j}] não é um texto`) });
-      }
-    }
-    return erros;
-  });
-}
+// Confere a forma e depois os nomes que um campo usa de outro. Lança com os primeiros erros, cada um com o caminho do campo.
 function validarConfig(c) {
-  const erros = [];
-  if (!c.contextos || !c.rotinas || !c.semana) throw new Error('faltam "contextos", "rotinas" ou "semana"');
+  const lancar = erros => { if (erros.length) throw new Error(erros.slice(0, 4).join('; ')) };
+  if (!ehObjeto(c)) throw new Error('não é um config do ritmo');
+  const faltam = ['contextos', 'rotinas', 'semana'].filter(x => !c[x]);
+  if (faltam.length) throw new Error(`falta ${faltam.map(x => `"${x}"`).join(', ')}`);
+  lancar(errosDeForma(c, FORMA_CONFIG).map(({ onde, erro }) => `${onde}${erro.startsWith('não') ? ' ' : ': '}${erro}`));
+
   for (const campo of ['contextos', 'rotinas', 'presets']) c[campo] = mapa(c[campo]);
-  for (let d = 0; d < 7; d++) {
-    const L = c.semana[d];
-    if (!Array.isArray(L)) { erros.push(`semana.${d} não é uma lista`); continue }
-    L.forEach((x, i) => {
-      if (!/^\d\d:\d\d$/.test(x.ini) || !/^\d\d:\d\d$/.test(x.fim)) erros.push(`semana.${d}[${i}]: horário inválido`);
-      if (!c.contextos[x.ctx]) erros.push(`semana.${d}[${i}]: contexto "${x.ctx}" não existe`);
-      if (x.rotina && !c.rotinas[x.rotina]) erros.push(`semana.${d}[${i}]: rotina "${x.rotina}" não existe`);
-    });
-  }
-  for (const [r, R] of Object.entries(c.rotinas)) erros.push(...errosDosPassos(R?.passos, `rotinas.${r}.passos`));
-  (c.habitos || []).forEach(h => { if (!c.rotinas[h]) erros.push(`hábito "${h}" não é uma rotina`) });
-  (c.eventos || []).forEach((x, i) => {
-    if (!/^\d{4}-\d\d-\d\d$/.test(x.data)) erros.push(`eventos[${i}]: data inválida (use AAAA-MM-DD)`);
-    if (!/^\d\d:\d\d$/.test(x.ini) || !/^\d\d:\d\d$/.test(x.fim)) erros.push(`eventos[${i}]: horário inválido`);
-    if (!c.contextos[x.ctx]) erros.push(`eventos[${i}]: contexto "${x.ctx}" não existe`);
-    if (x.rotina && !c.rotinas[x.rotina]) erros.push(`eventos[${i}]: rotina "${x.rotina}" não existe`);
-  });
+  for (const campo of ['habitos', 'checklistNoite', 'eventos']) c[campo] ||= [];
+  const erros = [];
+  const conferirNomes = (x, onde) => {
+    if (!c.contextos[x.ctx]) erros.push(`${onde}: contexto "${x.ctx}" não existe`);
+    if (x.rotina && !c.rotinas[x.rotina]) erros.push(`${onde}: rotina "${x.rotina}" não existe`);
+  };
+  for (let d = 0; d < 7; d++) c.semana[d].forEach((x, i) => conferirNomes(x, `semana.${d}[${i}]`));
+  c.eventos.forEach((x, i) => conferirNomes(x, `eventos[${i}]`));
+  c.habitos.forEach((h, i) => { if (!c.rotinas[h]) erros.push(`habitos[${i}]: hábito "${h}" não é uma rotina`) });
   const fechar = c.fechamento?.rotina;
   if (fechar && !c.rotinas[fechar]) erros.push(`fechamento: rotina "${fechar}" não existe`);
-  Object.entries(c.presets).forEach(([nome, p]) => {
-    // A pausa longa é opcional.
-    if (!Array.isArray(p) || !(p[0] > 0 && p[1] >= 0 && (p[2] ?? 0) >= 0)) erros.push(`presets.${nome}: use [foco, pausa, pausa longa] em minutos`);
-  });
-  if (erros.length) throw new Error(erros.slice(0, 4).join('; '));
+  lancar(erros);
   if (!Object.keys(c.presets).length) c.presets = mapa({ '25/5': [25, 5, 15], '50/10': [50, 10, 20] });
-  c.habitos ??= [];
-  c.checklistNoite ??= [];
-  c.eventos ??= [];
   return c;
 }
 // A cor entra no style dos elementos. Fora do formato, sai do config em memória e o contexto fica com a padrão.
 function descartarCores(c) {
   const erros = [];
   for (const [k, x] of Object.entries(c.contextos)) {
-    if (!x?.cor || (typeof x.cor === 'string' && /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(x.cor))) continue;
+    if ([undefined, null, ''].includes(x.cor) || (typeof x.cor === 'string' && /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(x.cor))) continue;
     // JSON.stringify porque um objeto pode não virar texto: {"toString":1} faria o template lançar.
     const valor = typeof x.cor === 'string' ? `"${x.cor}"` : JSON.stringify(x.cor);
     erros.push(`contextos.${k}.cor: ${valor} não é uma cor em hexadecimal, como #3b82f6`);
@@ -168,8 +195,6 @@ async function trocarConfig(txt) {
 /* ---------------- estado ---------------- */
 let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
-const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
-const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
 const FASES = ['foco', 'pausa', 'registro'];
 // Um timer de outra fase não tem tela. O tique só tiraria o que já venceu: pausado, ou com o fim no futuro, ficaria para sempre.
 function descartarTimer(e) {

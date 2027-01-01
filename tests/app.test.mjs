@@ -763,7 +763,7 @@ const configComCor = cor => configCom([ALMOCO], { contextos: { vida: { nome: 'Vi
 const corDoAlmoco = app => { app.irPara('hoje'); return app.$('#hoje').innerHTML.match(/class="ponto" style="background:([^"]*)"><\/span><\/span>/)[1] };
 
 const CORES_BOAS = ['#3b82f6', '#3B82F6', '#abc', '#abcd', '#3b82f680'];
-const CORES_RUINS = [{ toString: 1 }, HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, true, {}, ['#3b82f6']];
+const CORES_RUINS = [{ toString: 1 }, HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, 0, true, false, {}, ['#3b82f6']];
 
 test('cor em hexadecimal é usada como está, e sem cor vale a padrão', async () => {
   for (const [cor, esperada] of [...CORES_BOAS.map(c => [c, c]), ...[undefined, null, ''].map(c => [c, '#9ca3af'])]) {
@@ -1018,6 +1018,8 @@ test('passo de roteiro que não abriria é apontado como erro do config, com o c
     ...[undefined, null, 'a', 5].map(porDia => [lista({ porDia }), 'porDia: use uma lista com 7 nomes']),
     ...[undefined, null, 'a', 5].map(listas => [lista({ listas }), 'listas: use um objeto com uma lista para cada nome']),
     ...['um', 5, {}].map(a => [lista({ listas: { a } }), 'listas.a não é uma lista']),
+    ...[['a'], Array(6).fill('a'), [], {}].map(porDia => [lista({ porDia }), 'porDia: use uma lista com 7 nomes']),
+    ...['amanhã', '1', true, [1], {}, { toString: 1 }].map(tarefaEmDias => [{ t: 'campo', rotulo: 'Entrega', tarefaEmDias }, 'tarefaEmDias: use um número de dias']),
     [lista({ porDia: ['a', { toString: 1 }] }), 'porDia[1] não é um texto'],
     [lista({ listas: { a: ['um', { toString: 1 }] } }), 'listas.a[1] não é um texto'],
     ...['titulo', 'corpo', 'dica', 'rotulo', 'prefixoTarefa', 'ctxTarefa'].map(campo => [{ t: 'texto', [campo]: { toString: 1 } }, `${campo} não é um texto`]),
@@ -1038,6 +1040,50 @@ test('passo de roteiro que não abriria é apontado como erro do config, com o c
   for (const [passos, motivo] of [['abc', 'passos não é uma lista'], [{}, 'passos não é uma lista'], [[null], 'passos[0] não é um objeto'], [['Respire.'], 'passos[0] não é um objeto']]) {
     const app = await abrir({ agora: TERCA_10H, config: configCom([], { rotinas: { oracao: { nome: 'Oração', passos } } }) });
     assert.ok(app.$('#aviso').innerHTML.endsWith(`rotinas.oracao.${motivo}</div>`), app.$('#aviso').innerHTML);
+  }
+});
+
+test('campo do config com o tipo errado é apontado pelo caminho, e o arquivo fica como está', async () => {
+  const semana = (d, blocos) => ({ semana: { ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(x => [x, []])), [d]: blocos } });
+  const casos = [
+    ['não é um config do ritmo', null], ['não é um config do ritmo', '[]'],
+    ['falta "semana"', { semana: null }], ['falta "contextos", "rotinas"', { contextos: undefined, rotinas: 0 }],
+    ['contextos.vida não é um objeto', { contextos: { vida: null } }],
+    ['contextos.vida.nome não é um texto', { contextos: { vida: { nome: { toString: 1 } } } }],
+    ['contextos.vida.metaHoras não é um texto', { contextos: { vida: { metaHoras: [8] } } }],
+    ['rotinas.agua não é um objeto', { rotinas: { agua: 'Água' } }],
+    ['rotinas.agua.minimo não é um texto', { rotinas: { agua: { minimo: {} } } }],
+    ['semana.3 não é uma lista', semana(3, {})],
+    ['semana.3[1] não é um objeto', semana(3, [ALMOCO, null])],
+    ['semana.3[0].ini: use um horário HH:MM', semana(3, [{ ...ALMOCO, ini: ['12:00'] }])],
+    ['semana.3[0].fim: use um horário HH:MM', semana(3, [{ ...ALMOCO, fim: '13h' }])],
+    ['semana.3[0].titulo não é um texto', semana(3, [{ ...ALMOCO, titulo: { toString: 1 } }])],
+    ['semana.3[0].ctx: use o nome de um contexto', semana(3, [{ ...ALMOCO, ctx: undefined }])],
+    ['semana.3[0].rotina não é um texto', semana(3, [{ ...ALMOCO, rotina: ['revisao'] }])],
+    ['habitos não é uma lista', { habitos: 'revisao' }], ['habitos[0] não é um texto', { habitos: [['revisao']] }],
+    ['habitos[1]: hábito "outra" não é uma rotina', { habitos: ['revisao', 'outra'] }],
+    ['eventos não é uma lista', { eventos: {} }], ['eventos[0] não é um objeto', { eventos: [null] }],
+    ['eventos[0].data: use uma data AAAA-MM-DD', { eventos: [{ ...DENTISTA, data: ['2026-12-29'] }] }],
+    ['checklistNoite[0] não é um texto', { checklistNoite: [{}] }],
+    ['fechamento não é um objeto', { fechamento: 'revisao' }],
+    ['presets não é um objeto', { presets: 25 }],
+  ];
+  for (const [motivo, extra] of casos) {
+    const config = ehTextoOuNulo(extra) ? String(extra) : configCom([], extra);
+    const app = await abrir({ agora: TERCA_10H, config });
+    const aviso = lerHtml(app.$('#aviso').innerHTML).valores.join('');
+    assert.ok(aviso.endsWith(`usando o exemplo por enquanto: ${motivo}`), `${motivo}: ${aviso}`);
+    assert.equal(app.arquivos['config.json'], config);
+  }
+});
+const ehTextoOuNulo = v => v === null || typeof v === 'string';
+
+test('campo opcional vazio vale como ausente, e a semana pode ser uma lista de 7 dias', async () => {
+  for (const vazio of [undefined, null, false, 0, '']) {
+    const extra = Object.fromEntries(['presets', 'habitos', 'checklistNoite', 'eventos', 'fechamento'].map(c => [c, vazio]));
+    const app = await abrir({ agora: TERCA_10H, config: configCom([], { ...extra, semana: Array(7).fill([ALMOCO]), rotinas: { agua: { nome: 'Água', passos: vazio } } }) });
+    assert.equal(app.$('#aviso').innerHTML, '', String(vazio));
+    assert.match(telas(app, 'hoje', 'foco', 'semana', 'fechamento'), /Almoço/);
   }
 });
 
@@ -1085,15 +1131,16 @@ test('passos dentro da faixa abrem, e minutos em texto continuam aceitos', async
     [{ t: 'timer', min: 20 }, /20:00/],
     [{ t: 'timer', min: '20' }, /20:00/],
     [{ t: 'timer', min: 0.5 }, /Iniciar 0\.5 min/],
-    [{ t: 'lista_do_dia', porDia: ['a'], listas: { _obs: 'nota', a: null } }, /class="texto-passo"><\/div>/],
+    [{ t: 'lista_do_dia', porDia: Array(7).fill('a'), listas: { _obs: 'nota', a: null } }, /class="texto-passo"><\/div>/],
     [{ t: 'texto', titulo: null, corpo: 5 }, /class="texto-passo">5<\/div>/],
     [{ t: 'outro' }, /Oração/],
   ]) assert.match((await abrirRoteiro(configComPasso(passo))).$('#modal').innerHTML, esperado);
 });
 
-test('tarefa com a data que o app grava quando tarefaEmDias não é número não faz recusar o estado', async () => {
-  const config = configComPasso({ t: 'campo', rotulo: 'Entrega', tarefaEmDias: 'amanhã' });
+test('tarefa com a data que o app gravava quando tarefaEmDias não era número não faz recusar o estado', async () => {
+  const config = configComPasso({ t: 'campo', rotulo: 'Entrega', tarefaEmDias: 1 });
   const app = await abrirRoteiro(config);
+  trocarPassos(app, { 0: { tarefaEmDias: 'amanhã' } }); // hoje a carga recusa; o estado.json de antes pode trazer a tarefa
   app.$('#mCampo').value = 'relatório';
   app.clicarModal('completo');
   anotar(app, 'nova');
