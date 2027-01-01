@@ -353,6 +353,7 @@ const QUEBRAM = [
   [{ ciclosGpu: [CICLO, sem(CICLO, 'inicioMs')] }, '"ciclosGpu[1].inicioMs" não é um número'],
   [{ ciclosGpu: [sem(CICLO, 'fimMs')] }, '"ciclosGpu[0].fimMs" não é um número'],
   ...[undefined, null, 'x'].map(processos => [{ ciclosGpu: [{ ...CICLO, processos }] }, '"ciclosGpu[0].processos" não é uma lista']),
+  ...['0.4', 'alto', null, true, [], -0.1, 1.5].map(volume => [{ volume }, '"volume" não é um número de 0 a 1']),
   [{ timer: sem(FOCO_ATE_10H25, 'iniTs') }, '"timer.iniTs" não é um número'],
   [{ timer: { ...FOCO_ATE_10H25, duracaoMs: 'x' } }, '"timer.duracaoMs" não é um número'],
   [{ timer: { ...FOCO_ATE_10H25, pausado: true } }, '"timer.restante" não é um número'],
@@ -410,6 +411,17 @@ test('o que é estranho mas não quebra continua aceito', async () => {
     await app.escolherArquivo('#impEstado', JSON.stringify(backup(extra)));
     assert.deepEqual(app.alertas, [], JSON.stringify(extra));
   }
+});
+
+test('volume nos extremos do controle é aceito, e sem volume vale o padrão', async () => {
+  for (const [extra, esperado] of [[{ volume: 0 }, 0], [{ volume: 1 }, 1], [{}, 0.4]]) {
+    const app = await abrir({ agora: TERCA_10H, estado: extra });
+    assert.equal(app.$('#aviso').innerHTML, '');
+    assert.equal(app.ver('S.volume'), esperado);
+  }
+  // 1e999 vira Infinity no JSON.parse
+  const app = await abrir({ agora: TERCA_10H, estado: '{ "volume": 1e999 }' });
+  assert.match(app.$('#aviso').innerHTML, /volume&quot; não é um número de 0 a 1/);
 });
 
 test('importar um backup volta a salvar quando o estado.json estava com problema', async () => {

@@ -134,6 +134,8 @@ function conferirItens(e) {
     for (const campo of ['inicioMs', 'fimMs']) exigir(ehNumero(c[campo]), `ciclosGpu[${i}].${campo}`, 'um número');
     exigir(Array.isArray(c.processos), `ciclosGpu[${i}].processos`, 'uma lista');
   });
+  // A faixa do controle em Foco. Outro valor faz o WebAudio lançar ou estourar o som.
+  exigir(e.volume === undefined || (Number.isFinite(e.volume) && e.volume >= 0 && e.volume <= 1), 'volume', 'um número de 0 a 1');
   const T = e.timer;
   if (T && ['foco', 'pausa', 'registro'].includes(T.fase)) { // outra coisa o primeiro tique descarta
     exigir(ehNumero(T.duracaoMs), 'timer.duracaoMs', 'um número');
