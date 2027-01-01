@@ -431,7 +431,7 @@ test('o que é estranho mas não quebra continua aceito', async () => {
     { tarefas: [tarefa('a', '2026-02-31'), tarefa('b', 'NaN-NaN-NaN')] }, // a segunda é o que o próprio app grava com um tarefaEmDias que não é número
     { inbox: [{}, 5], youtube: [null, 5] },
     { ciclosGpu: [{ ...CICLO, inicioMs: null }] },
-    ...['x', {}, 0].map(timer => ({ timer })), // o primeiro tique descarta
+    ...['x', {}, 0].map(timer => ({ timer })), // sai calado na carga
     { timer: sem(FOCO_ATE_10H25, 'fimTs') },
     { timer: sem(REGISTRO, 'fimTs') },
     { timer: { ...sem(FOCO_ATE_10H25, 'iniTs'), fase: 'pausa' } },
@@ -702,10 +702,16 @@ test('texto guardado onde hoje há um contador conta como zero e não vira marca
   assert.equal(cheio.ver('dia(hoje()).habitos.oracao'), 'completo');
 });
 
-test('fase desconhecida do timer não vira marcação no Foco', async () => {
-  // Pausado, ou com o fim no futuro, o timer de fase estranha não é descartado pelo primeiro tique.
+/** Troca direto na memória o que a carga recusaria no timer. */
+const trocarTimer = (app, extra) => app.ver(`Object.assign(S.timer, ${JSON.stringify(extra)})`);
+
+test('fase desconhecida do timer que chegue à memória não vira marcação no Foco', async () => {
   for (const extra of [{ pausado: true, restante: 60000 }, { pausado: false }])
-    await naoViraMarcacao(async fase => telas(await abrir({ agora: TERCA_10H, estado: { timer: { ...FOCO_ATE_10H25, ...extra, fase } } }), 'foco', 'hoje'));
+    await naoViraMarcacao(async fase => {
+      const app = await abrir({ agora: TERCA_10H, estado: { timer: FOCO_ATE_10H25 } });
+      trocarTimer(app, { ...extra, fase });
+      return telas(app, 'foco', 'hoje');
+    });
 });
 
 /** Troca direto na memória o que a carga recusaria nos passos da primeira rotina: o escape da tela é a segunda barreira. */
@@ -808,8 +814,8 @@ test('sem conseguir criar o config de exemplo na primeira execução, o aviso n�
 });
 
 /** Abre o app com um valor de `m(nome)` em cada campo de texto livre do config, do estado e do monitor,
-    passa por todas as telas e devolve o HTML de cada uma. */
-async function percorrer(m, agora, timer) {
+    passa por todas as telas e devolve o HTML de cada uma. `timerEmMemoria` entra só depois da carga, que o recusaria. */
+async function percorrer(m, agora, timer, timerEmMemoria) {
   const rotina = {
     nome: m('rotina.nome'), minimo: m('rotina.minimo'), passos: [
       { t: 'texto', titulo: m('texto.titulo'), corpo: m('texto.corpo') },
@@ -857,6 +863,7 @@ async function percorrer(m, agora, timer) {
   });
   const app = await abrir({ agora, config, estado });
   trocarPassos(app, { 1: { min: m('timer.min') }, 3: { alvo: m('contador.alvo') } });
+  if (timerEmMemoria) trocarTimer(app, timerEmMemoria(m));
   app.ver(`S.tarefas[2].migracoes = ${JSON.stringify(m('migrada.migracoes'))}`);
   const gpu = { nome: m('gpu.nome'), uso: 90, processos: [{ nome: m('gpu.processo'), pid: 1, vram: null }] };
   const leitura = amostra(16e9, { ponto: m('disco.ponto'), livre: 25, total: 100 });
@@ -897,7 +904,7 @@ test('varredura: nenhum texto livre do config ou do estado vira marcação em ne
     [TERCA_10H, () => ({ pausado: true, restante: 60000 })],
     [TERCA_10H, () => ({ fase: 'pausa' })],
     [TERCA_10H, () => ({ fase: 'registro' })],
-    [TERCA_10H, m => ({ fase: m('timer.fase'), pausado: m('timer.pausado'), restante: 60000 })],
+    [TERCA_10H, () => ({}), m => ({ fase: m('timer.fase'), pausado: m('timer.pausado'), restante: 60000 })],
   ];
   for (const cena of cenas) {
     const sujas = await percorrer(marcar, ...cena), limpas = await percorrer(nome => `«${nome}»`, ...cena);
@@ -1105,5 +1112,32 @@ test('o widget confere a cor de novo, com a mesma regra da janela principal', ()
     mini.emitir('mini', { timer: null, atual: null, prox: { ini: '12:00', fim: '13:00', titulo: 'Almoço', cor } });
     assert.match(mini.html(), /12:00 Almoço/);
     assert.equal(mini.html().match(/class="ponto" style="background:(.*?)"><\/span><span class="m">depois/s)[1], esperada, JSON.stringify(cor));
+  }
+});
+
+test('timer salvo com fase desconhecida é descartado na carga, com aviso, e o resto do estado fica', async () => {
+  // Pausado, ou com o fim no futuro, o tique nunca o tiraria dali.
+  const casos = [{ toString: 1 }, 'outra', null, 5, ['foco']].flatMap(fase => [
+    { ...FOCO_ATE_10H25, fase, pausado: true, restante: 60000 }, { ...FOCO_ATE_10H25, fase }, { fase, pausado: true },
+  ]);
+  const conferir = (app, onde) => {
+    assert.match(app.$('#aviso').innerHTML, /timer.*descartado.*timer\.fase/, onde);
+    assert.equal(app.ver('S.timer'), null, onde);
+    assert.deepEqual(textos(app), ['antiga'], onde);
+    assert.deepEqual(copias(app), [], onde);
+    assert.equal(app.alarmes.timer, undefined, onde);
+    app.irPara('foco');
+    assert.match(app.$('#foco').innerHTML, /id="formFoco"/, onde);
+    comecarFoco(app);
+    assert.equal(app.ver('S.timer.fase'), 'foco', onde);
+  };
+  for (const timer of casos) {
+    const estado = backup({ tarefas: [tarefa('antiga', '2026-12-29')], ultimo: { som: 'nenhum' }, timer }), onde = JSON.stringify(timer);
+    conferir(await abrir({ agora: TERCA_10H, estado }), onde);
+    const app = await abrir({ agora: TERCA_10H });
+    app.irPara('ajustes');
+    await app.escolherArquivo('#impEstado', JSON.stringify(estado));
+    assert.deepEqual(app.alertas, [], onde);
+    conferir(app, onde);
   }
 });

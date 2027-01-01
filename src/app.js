@@ -169,6 +169,15 @@ let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
 const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
 const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
+const FASES = ['foco', 'pausa', 'registro'];
+// Um timer de outra fase não tem tela. O tique só tiraria o que já venceu: pausado, ou com o fim no futuro, ficaria para sempre.
+function descartarTimer(e) {
+  const T = e.timer;
+  if (!T || FASES.includes(T.fase)) return '';
+  e.timer = null;
+  if (!T.pausado && !T.fimTs) return ''; // não era um bloco em andamento: nada a avisar
+  return '<b>O timer salvo no seu estado.json foi descartado</b>: "timer.fase" não é "foco", "pausa" nem "registro". O resto dos dados continua como estava.';
+}
 // O que chaveDe() escreve. Só a forma: se a data existe no calendário não é conferido.
 // "NaN-NaN-NaN" sai de um passo com tarefaEmDias que não é número; a tarefa nunca aparece, mas recusar custaria o estado inteiro.
 const DIA_GRAVADO = /^(\d{4,}-\d\d-\d\d|NaN-NaN-NaN)$/;
@@ -203,7 +212,7 @@ function conferirItens(e) {
   // A faixa do controle em Foco. Outro valor faz o WebAudio lançar ou estourar o som.
   exigir(e.volume === undefined || (Number.isFinite(e.volume) && e.volume >= 0 && e.volume <= 1), 'volume', 'um número de 0 a 1');
   const T = e.timer;
-  if (T && ['foco', 'pausa', 'registro'].includes(T.fase)) { // outra coisa o primeiro tique descarta
+  if (T && FASES.includes(T.fase)) { // o de outra fase sai em descartarTimer()
     exigir(ehNumero(T.duracaoMs), 'timer.duracaoMs', 'um número');
     if (T.fase !== 'pausa') exigir(ehNumero(T.iniTs), 'timer.iniTs', 'um número');
     if (T.fase !== 'registro' && T.pausado) exigir(ehNumero(T.restante), 'timer.restante', 'um número');
@@ -248,6 +257,8 @@ async function carregarEstado() {
   try { if (txt !== null) e = interpretarEstado(txt) }
   catch (erro) { await preservarEstado(erro) }
   S = Object.assign(PADRAO(), e);
+  const aviso = descartarTimer(S);
+  if (aviso) avisar('estado', aviso);
 }
 // Guarda o arquivo original em outro antes que o próximo salvar() o substitua.
 // Quem copia é o Rust, em bytes: o arquivo pode nem ter sido lido como texto.
@@ -749,7 +760,7 @@ function renderAjustes() {
     if (!confirm('Substituir todos os dados atuais pelo arquivo?')) return;
     silenciar(); // o som era do bloco que está sendo substituído
     S = Object.assign(PADRAO(), d);
-    estadoTravado = false; avisar('estado', '');
+    estadoTravado = false; avisar('estado', descartarTimer(S));
     salvar(); migrar(); agendarTimer(); agendarAncora(); toast('Dados importados.'); render();
   };
 }
