@@ -64,7 +64,7 @@ Tipos de passo (`t`): `texto` (`titulo`, `corpo`), `timer` (`min`, `dica`), `cam
 
 ### O que é conferido ao abrir
 
-Ao abrir, recarregar ou importar, o app confere a forma de cada campo que uma tela usa. O aviso traz o caminho do campo e o que se espera dele, até 4 por vez:
+Ao abrir, recarregar ou importar, o app confere a forma de cada campo que uma tela usa. O aviso traz o caminho do campo e o que se espera dele (no config, até 4 erros por vez; no estado, o primeiro). Exemplos:
 
 ```
 semana.1[0].ini: use um horário HH:MM
