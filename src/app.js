@@ -34,6 +34,8 @@ const ponte = {
 /* ---------------- utilidades ---------------- */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Para objeto indexado por nome que vem do config ou do estado: sem protótipo, "constructor" só existe se alguém escreveu.
+const mapa = o => Object.assign(Object.create(null), o);
 const pad = n => String(n).padStart(2, '0');
 const chaveDe = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const dataDe = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d) };
@@ -512,7 +514,7 @@ function renderSemana() {
     }).join('');
     return `<tr><td>${esc(CONFIG.rotinas[r].nome)}</td>${cels}<td class="muted"><b style="color:var(--ink)">${pts}</b>/7</td></tr>`;
   }).join('');
-  const horas = {};
+  const horas = mapa();
   for (const s of S.sessoes) if (s.dia >= seg && s.dia <= dias7[6]) horas[s.ctx] = (horas[s.ctx] || 0) + s.minutos / 60;
   let lazerFeito = 0, lazerPlan = 0;
   dias7.forEach(k => blocosDe(k).forEach(x => { if (x.lazer) { lazerPlan++; if (S.dias[k]?.lazer[x.chave]) lazerFeito++ } }));

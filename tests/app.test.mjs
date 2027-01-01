@@ -903,3 +903,14 @@ test('varredura: nenhum texto livre do config ou do estado vira marcação em ne
     'timer.preset', 'timer.som', 'ultimo.ctx', 'ultimo.passo', 'ultimo.preset', 'youtube',
   ]);
 });
+
+// Nomes que todo objeto comum já herda: usados como chave, encontram o que ninguém escreveu.
+const HERDADOS = ['constructor', 'toString', 'hasOwnProperty', '__proto__'];
+
+test('sessão com contexto de nome herdado entra na conta da Semana', async () => {
+  for (const ctx of HERDADOS) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([]), estado: { sessoes: [{ ...SESSAO, ctx, minutos: 30 }, { ...SESSAO, ctx, minutos: 60 }] } });
+    app.irPara('semana');
+    assert.match(app.$('#semana').innerHTML, new RegExp(`</span>${ctx}: 1\\.5 h de foco<`), ctx);
+  }
+});
