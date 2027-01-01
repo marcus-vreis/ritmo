@@ -87,7 +87,10 @@ const porNome = cada => ({ ok: ehColecao, erro: 'não é um objeto', cada }); //
 const lista = cada => ({ ok: Array.isArray, erro: 'não é uma lista', cada });
 const textos = (...nomes) => Object.fromEntries(nomes.map(n => [n, TEXTO]));
 // Um número finito pode não caber na data que sai dele. `cabe` faz a conta que o app faria; o limite é só o do Date do JavaScript.
-const emData = (f, cabe) => v => f.ok(v) && (v ?? null) !== null && !cabe(v) ? { ok: () => false, erro: 'não cabe em uma data: número fora do limite' } : f;
+const naConta = (f, cabe, erro) => v => f.ok(v) && (v ?? null) !== null && !cabe(v) ? { ok: () => false, erro } : f;
+const emData = (f, cabe) => naConta(f, cabe, 'não cabe em uma data: número fora do limite');
+// O anel divide o que falta pela duração. O fim e o agora cabem em um Date, então o que falta não passa de duas vezes o maior instante.
+const noAnel = (f, duracoes) => naConta(f, v => duracoes(v).every(ms => !(ms > 0) || Number.isFinite(CIRC * (2 * 8.64e15 / ms))), 'não cabe na conta do anel: número fora do limite');
 const ehInstante = ms => !Number.isNaN(new Date(ms).getTime());
 const terminaEmData = ms => ehInstante(Date.now() + ms);
 const QUALQUER = { ok: () => true };
@@ -115,10 +118,12 @@ const TEXTOS_DO_PASSO = textos('titulo', 'corpo', 'dica', 'rotulo', 'prefixoTare
 const PASSO = p => objeto({ ...TEXTOS_DO_PASSO, ...CAMPOS_DO_PASSO.get(p?.t)?.(p) });
 const BLOCO = { ini: HORARIO, fim: HORARIO, ctx: { ok: v => ehTexto(v) && v !== undefined, erro: 'use o nome de um contexto' }, ...textos('titulo', 'rotina') };
 const DATA = { ok: v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v), erro: 'use uma data AAAA-MM-DD' };
-const PRESET = emData({ // a pausa longa é opcional
+const TRIO = { // a pausa longa é opcional
   ok: p => Array.isArray(p) && ehMinutos(p[0]) && p[0] > 0 && ehMinutos(p[1] === null ? 0 : p[1]) && ehMinutos(p[2] ?? 0),
   erro: 'use [foco, pausa, pausa longa] em minutos',
-}, p => p.slice(0, 3).every(min => terminaEmData(min * 60000)));
+};
+const msDe = p => p.slice(0, 3).map(min => min * 60000);
+const PRESET = p => emData(noAnel(TRIO, msDe)(p), x => msDe(x).every(terminaEmData))(p);
 const FORMA_CONFIG = objeto({
   contextos: porNome(objeto(textos('nome', 'metaHoras', 'metaBlocos'))), // a cor é com descartarCores()
   presets: opcional(porNome(PRESET)),
@@ -161,7 +166,7 @@ const SESSOES = L => Array.isArray(L) && L.reduce((t, s) => t + (typeof s?.dia =
   ? { ok: () => false, erro: 'não tem uma soma de minutos finita' } : seHouver(lista(SESSAO));
 // O de outra fase sai em descartarTimer().
 const TIMER = T => !T || !FASES.includes(T.fase) ? QUALQUER : objeto({
-  duracaoMs: NUMERO,
+  duracaoMs: noAnel(NUMERO, ms => [ms]),
   ...(T.fase !== 'pausa' && { iniTs: INSTANTE }),
   ...(T.fase !== 'registro' && (T.pausado ? { restante: emData(NUMERO, terminaEmData) } : { fimTs: emData(seHouver(NUMERO), ehInstante) })),
   ciclo: seHouver(NUMERO), ...textos('tarefa', 'passo', 'ctx', 'preset'),

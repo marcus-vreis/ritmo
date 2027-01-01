@@ -1083,6 +1083,22 @@ test('número grande que ainda dá uma data continua aceito, sem faixa de negóc
   assert.equal(app.$('#aviso').innerHTML, '');
 });
 
+test('duração positiva e minúscula, que faz a conta do anel deixar de ser finita, é apontada na carga', async () => {
+  const fora = 'não cabe na conta do anel: número fora do limite';
+  for (const duracaoMs of [5e-324, 1e-300]) for (const pausa of [{}, { pausado: true, restante: 60000 }]) {
+    const app = await abrir({ agora: TERCA_10H, estado: { timer: { ...FOCO_ATE_10H25, ...pausa, duracaoMs } } });
+    app.irPara('foco');
+    assert.doesNotMatch(app.$('#foco').innerHTML, /NaN|Infinity/, String(duracaoMs));
+    assert.ok(lerHtml(app.$('#aviso').innerHTML).valores.join('').endsWith(`"timer.duracaoMs" ${fora}`), app.$('#aviso').innerHTML);
+  }
+  // No preset é o mesmo: a duração do bloco sai dele, e o que o app grava tem de abrir depois.
+  for (const p of [[1e-300, 5], [25, 5e-324], [25, 5, '1e-300']]) {
+    const config = configCom([], { presets: { curto: p } }), app = await abrir({ agora: TERCA_10H, config });
+    const aviso = lerHtml(app.$('#aviso').innerHTML).valores.join('');
+    assert.ok(aviso.endsWith(`usando o exemplo por enquanto: presets.curto ${fora}`), aviso);
+  }
+});
+
 test('campo do config com o tipo errado é apontado pelo caminho, e o arquivo fica como está', async () => {
   const semana = (d, blocos) => ({ semana: { ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(x => [x, []])), [d]: blocos } });
   const casos = [
