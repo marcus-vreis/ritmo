@@ -59,7 +59,7 @@ function avisar(arquivo, html) {
 }
 
 /* ---------------- forma dos arquivos ---------------- */
-// O que o config.json precisa ter para nenhuma tela quebrar, campo por campo, em FORMA_CONFIG.
+// O que o config.json e o estado.json precisam ter para nenhuma tela quebrar, campo por campo, em FORMA_CONFIG e FORMA_ESTADO.
 // Uma forma é { ok, erro, campos, cada }: `ok` diz se o valor serve; `erro` completa "<campo> não é..." ou "<campo>: use...";
 // `campos` traz a forma de cada campo; `cada`, a de todos os itens de uma lista ou de um objeto indexado por nome.
 // Quando depende do próprio valor, a forma é uma função dele. Campo novo que uma tela use entra aqui.
@@ -81,11 +81,14 @@ function errosDeForma(v, forma, onde = '', erros = []) {
   return erros;
 }
 const opcional = f => ({ ...f, ok: v => !v || f.ok(v) }); // ausente, null, false, 0 e "" valem como "não tem"
+const seHouver = f => ({ ...f, ok: v => v === undefined || f.ok(v) });
 const objeto = (campos, cada) => ({ ok: ehObjeto, erro: 'não é um objeto', campos, cada });
 const porNome = cada => ({ ok: ehColecao, erro: 'não é um objeto', cada }); // em lista também serve: a posição é o nome
 const lista = cada => ({ ok: Array.isArray, erro: 'não é uma lista', cada });
 const textos = (...nomes) => Object.fromEntries(nomes.map(n => [n, TEXTO]));
+const QUALQUER = { ok: () => true };
 const TEXTO = { ok: ehTexto, erro: 'não é um texto' };
+const NUMERO = { ok: ehNumero, erro: 'não é um número' };
 const HORARIO = { ok: v => typeof v === 'string' && /^\d\d:\d\d$/.test(v), erro: 'use um horário HH:MM' };
 
 const ALVO_MAX = 1000; // cada unidade é uma conta desenhada e um clique: folga para um terço ou um japamala, sem travar a tela
@@ -120,6 +123,52 @@ const FORMA_CONFIG = objeto({
   checklistNoite: opcional(lista(TEXTO)),
   eventos: opcional(lista(objeto({ data: DATA, ...BLOCO }))),
   fechamento: opcional(objeto(textos('rotina'))),
+});
+
+const FASES = ['foco', 'pausa', 'registro'];
+// O que chaveDe() escreve. Só a forma: se a data existe no calendário não é conferido.
+// "NaN-NaN-NaN" saía de um passo com tarefaEmDias que não era número; a tarefa nunca aparece, mas recusar custaria o estado inteiro.
+const DIA_GRAVADO = /^(\d{4,}-\d\d-\d\d|NaN-NaN-NaN)$/;
+const item = campos => ({ ok: v => v !== null, erro: 'não é um objeto', campos }); // número ou texto solto não tem campos: aparece vazio
+// Recusa só o que quebraria uma tela, uma conta ou o que a pessoa marcasse depois. O resto passa como está.
+const DIA = {
+  ...objeto({
+    // Numa lista, o que é marcado por nome some ao salvar. O checklist é marcado só pela posição.
+    habitos: objeto({}, { ok: v => [null, 'completo', 'minimo'].includes(v), erro: 'não é "completo" nem "minimo"' }),
+    campos: objeto({}, { ...porNome({ ok: v => v === null || ['string', 'number'].includes(typeof v), erro: 'não é um texto nem um número' }), ok: v => typeof v === 'object' }),
+    lazer: objeto(),
+    checklist: porNome(QUALQUER),
+  }),
+  ok: v => v === null || ehObjeto(v), // dia() recria
+};
+// Tarefa ou sessão sem dia nunca aparece.
+const SEM_DIA = item({ dia: TEXTO });
+const COM_DIA = item({
+  dia: { ok: v => typeof v === 'string' && DIA_GRAVADO.test(v), erro: 'não é uma data AAAA-MM-DD' },
+  id: { ok: v => typeof v === 'string', erro: 'não é um texto' },
+  migracoes: seHouver(NUMERO), ...textos('texto', 'ctx'),
+});
+const SESSAO_COM_DIA = item({ minutos: NUMERO, ...textos('ctx', 'tarefa', 'resultado') });
+const TAREFA = t => t?.dia === undefined || t.dia === null ? SEM_DIA : COM_DIA;
+const SESSAO = s => typeof s?.dia === 'string' ? SESSAO_COM_DIA : SEM_DIA;
+// O de outra fase sai em descartarTimer().
+const TIMER = T => !T || !FASES.includes(T.fase) ? QUALQUER : objeto({
+  duracaoMs: NUMERO,
+  ...(T.fase !== 'pausa' && { iniTs: NUMERO }),
+  ...(T.fase !== 'registro' && (T.pausado ? { restante: NUMERO } : { fimTs: seHouver(NUMERO) })),
+  ciclo: seHouver(NUMERO), ...textos('tarefa', 'passo', 'ctx', 'preset'),
+});
+const FORMA_ESTADO = objeto({
+  dias: seHouver(objeto({}, DIA)),
+  tarefas: seHouver(lista(TAREFA)),
+  sessoes: seHouver(lista(SESSAO)),
+  inbox: seHouver(lista(item(textos('texto')))),
+  youtube: seHouver(lista()), // o que não for um id sai em interpretarEstado()
+  ultimo: seHouver(objeto({ ciclo: seHouver(NUMERO), ...textos('tarefa', 'ctx', 'preset') })),
+  ciclosGpu: seHouver(lista(objeto({ inicioMs: NUMERO, fimMs: NUMERO, processos: lista(TEXTO) }))),
+  // A faixa do controle em Foco. Outro valor faz o WebAudio lançar ou estourar o som.
+  volume: seHouver({ ok: v => Number.isFinite(v) && v >= 0 && v <= 1, erro: 'não é um número de 0 a 1' }),
+  timer: TIMER,
 });
 
 /* ---------------- config ---------------- */
@@ -195,7 +244,6 @@ async function trocarConfig(txt) {
 /* ---------------- estado ---------------- */
 let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
-const FASES = ['foco', 'pausa', 'registro'];
 // Um timer de outra fase não tem tela. O tique só tiraria o que já venceu: pausado, ou com o fim no futuro, ficaria para sempre.
 function descartarTimer(e) {
   const T = e.timer;
@@ -204,58 +252,14 @@ function descartarTimer(e) {
   if (!T.pausado && !T.fimTs) return ''; // não era um bloco em andamento: nada a avisar
   return '<b>O timer salvo no seu estado.json foi descartado</b>: "timer.fase" não é "foco", "pausa" nem "registro". O resto dos dados continua como estava.';
 }
-// O que chaveDe() escreve. Só a forma: se a data existe no calendário não é conferido.
-// "NaN-NaN-NaN" sai de um passo com tarefaEmDias que não é número; a tarefa nunca aparece, mas recusar custaria o estado inteiro.
-const DIA_GRAVADO = /^(\d{4,}-\d\d-\d\d|NaN-NaN-NaN)$/;
-// Recusa só o que quebraria uma tela, uma conta ou o que a pessoa marcasse depois. O resto passa como está.
-function conferirItens(e) {
-  const exigir = (ok, campo, tipo) => { if (!ok) throw new Error(`"${campo}" não é ${tipo}`) };
-  for (const [k, d] of Object.entries(e.dias ?? {})) {
-    if (d === null) continue; // dia() recria
-    exigir(ehObjeto(d), `dias.${k}`, 'um objeto');
-    // Numa lista, o que é marcado por nome some ao salvar. O checklist é marcado só pela posição.
-    for (const c of ['habitos', 'campos', 'lazer']) exigir(ehObjeto(d[c]), `dias.${k}.${c}`, 'um objeto');
-    exigir(ehObjeto(d.checklist) || Array.isArray(d.checklist), `dias.${k}.checklist`, 'um objeto');
-    for (const [r, v] of Object.entries(d.habitos)) exigir([null, 'completo', 'minimo'].includes(v), `dias.${k}.habitos.${r}`, '"completo" nem "minimo"');
-    for (const [r, v] of Object.entries(d.campos)) exigir(typeof v === 'object', `dias.${k}.campos.${r}`, 'um objeto');
-    for (const [r, campos] of Object.entries(d.campos)) for (const [i, v] of Object.entries(campos ?? {}))
-      exigir(v === null || ['string', 'number'].includes(typeof v), `dias.${k}.campos.${r}.${i}`, 'um texto nem um número');
-  }
-  for (const lista of ['tarefas', 'sessoes', 'inbox', 'ciclosGpu'])
-    e[lista]?.forEach((x, i) => exigir(x !== null, `${lista}[${i}]`, 'um objeto'));
-  // Tarefa ou sessão sem dia nunca aparece.
-  e.tarefas?.forEach((t, i) => {
-    if (t.dia === undefined || t.dia === null) return;
-    exigir(typeof t.dia === 'string' && DIA_GRAVADO.test(t.dia), `tarefas[${i}].dia`, 'uma data AAAA-MM-DD');
-    exigir(typeof t.id === 'string', `tarefas[${i}].id`, 'um texto');
-    exigir(t.migracoes === undefined || ehNumero(t.migracoes), `tarefas[${i}].migracoes`, 'um número');
-  });
-  e.sessoes?.forEach((s, i) => { if (typeof s.dia === 'string') exigir(ehNumero(s.minutos), `sessoes[${i}].minutos`, 'um número') });
-  e.ciclosGpu?.forEach((c, i) => {
-    for (const campo of ['inicioMs', 'fimMs']) exigir(ehNumero(c[campo]), `ciclosGpu[${i}].${campo}`, 'um número');
-    exigir(Array.isArray(c.processos), `ciclosGpu[${i}].processos`, 'uma lista');
-  });
-  // A faixa do controle em Foco. Outro valor faz o WebAudio lançar ou estourar o som.
-  exigir(e.volume === undefined || (Number.isFinite(e.volume) && e.volume >= 0 && e.volume <= 1), 'volume', 'um número de 0 a 1');
-  const T = e.timer;
-  if (T && FASES.includes(T.fase)) { // o de outra fase sai em descartarTimer()
-    exigir(ehNumero(T.duracaoMs), 'timer.duracaoMs', 'um número');
-    if (T.fase !== 'pausa') exigir(ehNumero(T.iniTs), 'timer.iniTs', 'um número');
-    if (T.fase !== 'registro' && T.pausado) exigir(ehNumero(T.restante), 'timer.restante', 'um número');
-  }
-}
 // O formato que idYoutube devolve. O id entra no HTML e no endereço do vídeo.
 const ehIdYoutube = v => typeof v === 'string' && /^[\w-]{11}$/.test(v);
 // Lê o texto de um estado.json ou de um backup; lança se não for um estado do ritmo.
 function interpretarEstado(txt) {
   const e = JSON.parse(txt.replace(/^\uFEFF/, ''));
   if (!ehObjeto(e)) throw new Error('não é um estado do ritmo');
-  for (const [campo, padrao] of Object.entries(PADRAO())) {
-    if (e[campo] === undefined) continue;
-    if (Array.isArray(padrao) && !Array.isArray(e[campo])) throw new Error(`"${campo}" não é uma lista`);
-    if (ehObjeto(padrao) && !ehObjeto(e[campo])) throw new Error(`"${campo}" não é um objeto`);
-  }
-  conferirItens(e);
+  const [erro] = errosDeForma(e, FORMA_ESTADO);
+  if (erro) throw new Error(`"${erro.onde}" ${erro.erro}`);
   for (const d of Object.values(e.dias ?? {})) if (d) for (const c of ['habitos', 'campos']) d[c] = mapa(d[c]); // indexados pelo nome da rotina
   if (e.youtube) e.youtube = e.youtube.filter(ehIdYoutube); // outra coisa não toca nada: sai da lista sem recusar o resto
   return e;
