@@ -702,3 +702,44 @@ test('fase desconhecida do timer não vira marcação no Foco', async () => {
   for (const extra of [{ pausado: true, restante: 60000 }, { pausado: false }])
     await naoViraMarcacao(async fase => telas(await abrir({ agora: TERCA_10H, estado: { timer: { ...FOCO_ATE_10H25, ...extra, fase } } }), 'foco', 'hoje'));
 });
+
+// Config em que toda chave e todo valor que aparece na tela traz `v`. O que é conta (metas, alvo, minutos) também.
+const configCheio = v => configCom([], {
+  contextos: { [`${v}-ctx`]: { nome: `${v}-nome`, metaHoras: `${v}-horas` }, [`${v}-lazer`]: { nome: 'Lazer', metaBlocos: `${v}-blocos` } },
+  rotinas: { [`${v}-rot`]: { nome: `${v}-rotina`, minimo: `${v}-minimo`, passos: [
+    { t: 'timer', titulo: `${v}-timer`, dica: `${v}-dica`, min: `${v}-min` },
+    { t: 'contador', rotulo: `${v}-contador`, alvo: `${v}-alvo` },
+  ] } },
+  habitos: [`${v}-rot`], fechamento: { rotina: `${v}-rot` }, checklistNoite: [`${v}-check`],
+  presets: { [`${v}-preset`]: [25, 5, 15] },
+  semana: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, [
+    { ini: '09:00', fim: '11:00', titulo: `${v}-foco`, ctx: `${v}-ctx`, foco: true },
+    { ini: '12:00', fim: '13:00', titulo: `${v}-roteiro`, ctx: `${v}-ctx`, rotina: `${v}-rot` },
+    { ini: '14:00', fim: '15:00', titulo: `${v}-livre`, ctx: `${v}-lazer`, lazer: true },
+  ]])),
+});
+
+test('chaves, rótulos e números do config não viram marcação', async () => {
+  for (const agora of [TERCA_10H, '2026-12-29T12:30:00', '2026-12-29T13:30:00'])
+    await naoViraMarcacao(async v => {
+      const app = await abrir({ agora, config: configCheio(v), estado: { sessoes: [{ ...SESSAO, ctx: `${v}-ctx` }] } });
+      assert.equal(app.$('#aviso').innerHTML, '');
+      let html = telas(app, 'hoje', 'foco', 'semana', 'fechamento');
+      await app.clicar(app.$('#fechamento').innerHTML.match(/<button[^>]*data-act="abrirRotina"[^>]*>/)[0]);
+      html += app.$('#modal').innerHTML;
+      app.clicarModal('prox');
+      return html + app.$('#modal').innerHTML;
+    });
+});
+
+test('contexto, rotina e preset com nome estranho continuam funcionando pelos botões', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCheio(HOSTIL) });
+  const botao = (act, v = '') => app.$('#hoje').innerHTML.match(new RegExp(`<button[^>]*data-act="${act}"[^>]*${v}[^>]*>`))[0];
+  await app.clicar(botao('habito', 'data-v="completo"'));
+  assert.equal(app.ver('dia(hoje()).habitos')[`${HOSTIL}-rot`], 'completo');
+  await app.clicar(botao('focarCtx'));
+  assert.equal(app.ver('S.ultimo.ctx'), `${HOSTIL}-ctx`);
+  assert.equal(app.ver('formFoco.preset'), `${HOSTIL}-preset`);
+  comecarFoco(app);
+  assert.equal(app.ver('S.timer.duracaoMs') / 60000, 25);
+});
