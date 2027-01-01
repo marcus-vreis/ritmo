@@ -343,7 +343,7 @@ test('importar dados para o som que estiver tocando', async () => {
     assert.deepEqual(tocando(), antes);
 
     app.responder(true);
-    await app.escolherArquivo('#impEstado', JSON.stringify(backup()));
+    await app.escolherArquivo('#impEstado', JSON.stringify(backup({ youtube: ['bbbbbbbbbbb'] })));
     assert.deepEqual(tocando(), []);
     assert.equal(app.ver('S.timer'), null);
 
@@ -351,7 +351,7 @@ test('importar dados para o som que estiver tocando', async () => {
     app.irPara('foco');
     app.$('#fTarefa').value = 'escrever'; app.$('#fPasso').value = 'abrir o arquivo';
     app.enviar('#formFoco');
-    assert.ok(tocando().includes('sino'));
+    assert.deepEqual(tocando(), antes);
   }
 });
 

@@ -23,13 +23,15 @@ function elemento() {
   };
 }
 
-/** AudioContext de mentira: `tocando` guarda as fontes que começaram e ainda não pararam. */
+/** AudioContext de mentira: `tocando` guarda as fontes que começaram e ainda não pararam.
+    Fechado, não toca mais nada; o de verdade só fica mudo, este lança para o teste ver. */
 function audioFalso(tocando) {
   const param = () => ({ value: 0, setValueAtTime() { }, exponentialRampToValueAtTime() { } });
   return class {
     state = 'running'; sampleRate = 10; currentTime = 0; destination = {}; fontes = new Set();
     no(extra) { return { connect: destino => destino, gain: param(), frequency: param(), ...extra } }
     fonte(tipo) {
+      if (this.state === 'closed') throw new Error('AudioContext fechado');
       return this.no({
         start: () => { tocando.add(tipo); this.fontes.add(tipo) },
         stop(quando) { if (quando === undefined) tocando.delete(tipo) }, // com hora marcada, ainda está tocando
@@ -40,7 +42,7 @@ function audioFalso(tocando) {
     createOscillator() { return this.fonte('sino') }
     createBufferSource() { return this.fonte('ruido') }
     createBuffer(_, n) { const d = new Float32Array(n); return { getChannelData: () => d } }
-    async close() { for (const f of this.fontes) tocando.delete(f) }
+    async close() { this.state = 'closed'; for (const f of this.fontes) tocando.delete(f) }
   };
 }
 
