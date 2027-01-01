@@ -1055,3 +1055,43 @@ test('tarefa com a data que o app grava quando tarefaEmDias não é número não
   assert.equal(outro.$('#aviso').innerHTML, '');
   assert.deepEqual(textos(outro), ['relatório', 'nova']);
 });
+
+test('sem conseguir gravar o config.json, importar ou voltar ao exemplo avisa e mantém o config em uso', async () => {
+  const atual = configCom([ALMOCO, REVISAO]), novo = configCom([LEITURA]);
+  const acoes = [
+    app => app.escolherArquivo('#impConfig', novo),
+    app => app.clicar('data-act="configExemplo"'),
+  ];
+  for (const [i, agir] of acoes.entries()) {
+    let cheio = true;
+    const app = await abrir({ agora: TERCA_10H, config: atual, recusar: nome => nome === 'config.json' && cheio });
+    app.irPara('ajustes');
+    const tela = app.$('#ajustes').innerHTML, config = app.ver('CONFIG');
+    const input = await agir(app);
+    assert.deepEqual(app.alertas, ['Não consegui gravar o config.json. O config anterior continua em uso: disco cheio']);
+    assert.equal(app.arquivos['config.json'], atual);
+    assert.deepEqual(app.ver('CONFIG'), config);
+    assert.equal(app.$('#aviso').innerHTML, '');
+    assert.equal(app.$('#ajustes').innerHTML, tela);
+    assert.equal(app.$('#toast')?.textContent ?? '', '');
+    assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+    if (input) assert.equal(input.value, ''); // sem isto, escolher o mesmo arquivo de novo não dispara nada
+
+    // Liberado o disco, a mesma ação funciona.
+    cheio = false;
+    await agir(app);
+    assert.equal(app.alertas.length, 1);
+    assert.equal(app.arquivos['config.json'], [novo, EXEMPLO][i]);
+    assert.equal(app.alarmes.ancora.titulo, ['Ler', 'Preparar a reunião de amanhã'][i]);
+  }
+});
+
+test('o aviso de erro do config.json continua na tela quando não dá para voltar ao exemplo', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: '{', recusar: nome => nome === 'config.json' });
+  const aviso = app.$('#aviso').innerHTML;
+  assert.match(aviso, /Seu config\.json tem um erro/);
+  await app.clicar('data-act="configExemplo"');
+  assert.equal(app.alertas.length, 1);
+  assert.equal(app.$('#aviso').innerHTML, aviso);
+  assert.equal(app.arquivos['config.json'], '{');
+});

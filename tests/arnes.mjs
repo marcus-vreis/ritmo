@@ -134,8 +134,12 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
     avancar(min) { relogio += min * 60000; tique() },
     /** Entrega um evento do Rust ao app. */
     emitir: (ev, payload) => eventos[ev]({ payload }),
-    /** Escolhe um arquivo com esse texto num <input type="file">. */
-    async escolherArquivo(sel, texto) { await $(sel).onchange({ target: { files: [{ text: async () => texto }] } }); await assentar() },
+    /** Escolhe um arquivo com esse texto num <input type="file"> e devolve o input. */
+    async escolherArquivo(sel, texto) {
+      const target = { value: 'C:\\fakepath\\arquivo.json', files: [{ text: async () => texto }] };
+      await $(sel).onchange({ target }); await assentar();
+      return target;
+    },
     enviar: sel => $(sel).onsubmit({ preventDefault() { } }),
     /** Clica num botão data-act a partir do HTML dele, como o navegador faria. */
     async clicar(html) {

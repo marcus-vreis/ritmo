@@ -156,6 +156,14 @@ async function carregarConfig() {
   }
 }
 
+// Troca o config.json e passa a usar o novo. Se não der para gravar, avisa e nada muda.
+async function trocarConfig(txt) {
+  try { await ponte.salvar('config.json', txt) }
+  catch (e) { alert(`Não consegui gravar o config.json. O config anterior continua em uso: ${e.message ?? e}`); return false }
+  await carregarConfig(); agendarAncora();
+  return true;
+}
+
 /* ---------------- estado ---------------- */
 let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
@@ -730,7 +738,8 @@ function renderAjustes() {
     const f = e.target.files[0]; if (!f) return;
     const txt = await f.text();
     try { validarConfig(JSON.parse(txt)) } catch (err) { return alert('Config inválido: ' + err.message) }
-    await ponte.salvar('config.json', txt); await carregarConfig(); agendarAncora(); toast('Config importado.'); render();
+    if (await trocarConfig(txt)) { toast('Config importado.'); render() }
+    else e.target.value = ''; // senão, escolher o mesmo arquivo de novo não dispararia nada
   };
   $('#impEstado').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -843,7 +852,7 @@ document.addEventListener('click', async e => {
     case 'lembretes': S.lembretes = !S.lembretes; agendarAncora(); break;
     case 'abrirPasta': ponte.abrirPasta(); return;
     case 'recarregar': await carregarConfig(); agendarAncora(); toast('Config recarregado.'); break;
-    case 'configExemplo': if (!confirm('Sobrescrever seu config.json pela rotina de exemplo?')) return; await ponte.salvar('config.json', await exemplo()); await carregarConfig(); agendarAncora(); break;
+    case 'configExemplo': if (!confirm('Sobrescrever seu config.json pela rotina de exemplo?')) return; if (!await trocarConfig(await exemplo())) return; break;
     case 'exportar': {
       const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
       const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `ritmo-backup-${hoje()}.json`; l.click(); return;
