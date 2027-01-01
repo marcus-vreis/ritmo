@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { abrir, abrirMini, EXEMPLO } from './arnes.mjs';
 
 const AUSENTE = Symbol('ausente'); // o campo some do arquivo
-const HOSTIS = [null, 0, 1, '', 'constructor', [], {}, { toString: 1 }, ['12:00'], -1, 1e9, true, AUSENTE];
+const HOSTIS = [null, 0, 1, '', 'constructor', [], {}, { toString: 1 }, ['12:00'], -1, 1e9, 1e300, Number.MAX_VALUE, -Number.MAX_VALUE, true, AUSENTE];
 export const AGORA = '2026-12-29T10:35:00'; // terça, com o bloco das 9h às 12h em andamento
 const ABAS = ['hoje', 'foco', 'semana', 'fechamento', 'sistema', 'ajustes'];
 
@@ -38,12 +38,12 @@ function comecarFoco(app) {
   app.enviar('#formFoco');
 }
 /** Vai do primeiro passo ao último, usando o que cada um oferece, e conclui. */
-async function fazerRoteiro(app, rotina, ver = () => { }) {
+async function fazerRoteiro(app, rotina, ver = () => { }, resposta = 'resposta') {
   await app.clicar(`data-act="abrirRotina" data-r="${rotina}"`);
   for (let passo = 0; passo < 20; passo++) {
     const html = ver('#modal') ?? app.$('#modal').innerHTML;
     for (const m of ['timer', 'mais', 'copiar']) if (html.includes(`data-m="${m}"`)) { app.clicarModal(m); ver('#modal') }
-    if (app.$('#mCampo')) app.$('#mCampo').value = 'resposta';
+    if (app.$('#mCampo')) app.$('#mCampo').value = resposta;
     if (!html.includes('data-m="prox"')) return app.clicarModal('completo');
     app.clicarModal('prox');
   }
@@ -159,7 +159,7 @@ export async function usar(app, rotina, soAgenda) {
   app.irPara('hoje');
   for (const act of ['top', 'feito', 'feito', 'lazer', 'habito']) for (const b of botoes(app, 'hoje', act).slice(0, 4)) await app.clicar(b);
   ver('#hoje');
-  await fazerRoteiro(app, rotina, ver);
+  await fazerRoteiro(app, rotina, ver, 'outra resposta'); // a mesma do estado salvo não viraria outra tarefa
 
   // O bloco salvo, se houver, termina; depois um novo.
   if (app.ver('S.timer')) {
@@ -200,6 +200,8 @@ function conferirSaidas(app) {
   for (const [chave, a] of Object.entries(app.alarmes)) semLixo(`${a.titulo} ${a.corpo}`, `notificação ${chave}`);
   for (const t of [...app.perguntas, ...app.copiados]) semLixo(t, 'pergunta ou texto copiado');
   if (app.recusas.length) throw new Error(app.recusas[0]);
+  const sumida = app.arquivos['estado.json']?.match(/"[^"]*NaN[^"]*"/); // uma tarefa sem data válida não aparece em tela nenhuma
+  if (sumida) throw new Error(`${sumida[0]} gravado no estado.json`);
   app.ver('interpretarEstado(JSON.stringify(S)) && 0'); // o que ficou gravado abre da próxima vez
 }
 
