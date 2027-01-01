@@ -63,11 +63,13 @@ fn ler_arquivo(app: AppHandle, nome: String) -> Result<Option<String>, String> {
     ler(&caminho(&app, &nome)?)
 }
 
+/// `None` só quando o arquivo não existe. Não conseguir consultar é erro: o app grava por cima do que não existe.
 fn ler(p: &Path) -> Result<Option<String>, String> {
-    if !p.exists() {
-        return Ok(None);
-    }
-    let bytes = fs::read(p).map_err(|e| e.to_string())?;
+    let bytes = match fs::read(p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
     String::from_utf8(bytes).map(Some).map_err(|_| ERRO_NAO_UTF8.to_string())
 }
 
@@ -362,6 +364,32 @@ mod testes {
         assert_eq!(p.ler(&copia), NAO_UTF8);
         assert_eq!(p.ler("estado.json"), NAO_UTF8);
         assert_eq!(ler(&p.0.join("estado.json")), Err("o arquivo não é um texto UTF-8 válido".to_string()));
+    }
+
+    #[test]
+    fn so_arquivo_inexistente_conta_como_sem_estado() {
+        let p = Pasta::com_estado(b"{}");
+        assert_eq!(ler(&p.0.join("estado.json")), Ok(Some("{}".to_string())));
+        assert_eq!(ler(&p.0.join("config.json")), Ok(None));
+        // Caminho que o sistema nem consegue consultar: exists() também diz false.
+        let inconsultavel = p.0.join("estado\0.json");
+        assert!(!inconsultavel.exists());
+        let erro = ler(&inconsultavel).expect_err("não conseguir consultar não é o mesmo que não existir");
+        assert_ne!(erro, ERRO_NAO_UTF8);
+    }
+
+    /// Preso por outro programa: nem "sem estado", nem conteúdo ilegível.
+    #[cfg(windows)]
+    #[test]
+    fn arquivo_preso_por_outro_programa_e_erro_de_leitura() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let p = Pasta::com_estado(b"{}");
+        let caminho = p.0.join("estado.json");
+        let preso = fs::OpenOptions::new().read(true).share_mode(0).open(&caminho).unwrap();
+        let erro = ler(&caminho).expect_err("o arquivo está preso");
+        assert_ne!(erro, ERRO_NAO_UTF8);
+        drop(preso);
+        assert_eq!(ler(&caminho), Ok(Some("{}".to_string())));
     }
 
     #[test]
