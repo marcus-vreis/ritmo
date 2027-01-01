@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const ler = nome => readFileSync(new URL(`../src/${nome}`, import.meta.url), 'utf8');
-const APP = ler('app.js'), HTML = ler('index.html');
+const APP = ler('app.js'), MINI = ler('mini.js'), HTML = ler('index.html');
 export const EXEMPLO = ler('config.exemplo.json');
 // O app reconhece este erro pelo texto: sai do próprio lib.rs, para os dois lados não se separarem.
 const ERRO_NAO_UTF8 = ler('../src-tauri/src/lib.rs').match(/const ERRO_NAO_UTF8: &str = "([^"]+)"/)[1];
@@ -134,8 +134,12 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
     avancar(min) { relogio += min * 60000; tique() },
     /** Entrega um evento do Rust ao app. */
     emitir: (ev, payload) => eventos[ev]({ payload }),
-    /** Escolhe um arquivo com esse texto num <input type="file">. */
-    async escolherArquivo(sel, texto) { await $(sel).onchange({ target: { files: [{ text: async () => texto }] } }); await assentar() },
+    /** Escolhe um arquivo com esse texto num <input type="file"> e devolve o input. */
+    async escolherArquivo(sel, texto) {
+      const target = { value: 'C:\\fakepath\\arquivo.json', files: [{ text: async () => texto }] };
+      await $(sel).onchange({ target }); await assentar();
+      return target;
+    },
     enviar: sel => $(sel).onsubmit({ preventDefault() { } }),
     /** Clica num botão data-act a partir do HTML dele, como o navegador faria. */
     async clicar(html) {
@@ -146,6 +150,18 @@ export async function abrir({ agora, config = EXEMPLO, estado = null, recusar = 
     /** Clica num botão do roteiro guiado. */
     clicarModal(m) { clicarEm({ closest: () => ({ dataset: { m } }) }, $('#modal').ouvintes.click) },
   };
+}
+
+/** Abre o widget. `emitir('mini', estado)` entrega o que a janela principal mandaria; `html()` é o que ele desenhou. */
+export function abrirMini() {
+  const raiz = elemento(), eventos = {}, doc = { ...elemento(), getElementById: id => id === 'raiz' ? raiz : null };
+  const ctx = vm.createContext({
+    document: doc, setInterval() { },
+    __TAURI__: { core: { invoke: async () => { } }, event: { emit() { }, listen(ev, fn) { eventos[ev] = fn } } },
+  });
+  ctx.window = ctx;
+  vm.runInContext(MINI, ctx, { filename: 'mini.js' });
+  return { emitir: (ev, payload) => eventos[ev]({ payload }), html: () => raiz.innerHTML };
 }
 
 /** Config mínimo válido, com a mesma lista de blocos em todos os dias. */

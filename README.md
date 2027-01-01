@@ -38,11 +38,11 @@ npm run build    # instalador em src-tauri/target/release/bundle/nsis/
 ## Testar
 
 ```bash
-npm test                                              # lógica da janela principal, com o runner do próprio Node
+npm test                                              # lógica da janela principal e cor no widget, com o runner do próprio Node
 cargo test --lib --manifest-path src-tauri/Cargo.toml  # detector de treino, leitura e cópia de segurança dos dados (Rust)
 ```
 
-`npm test` não precisa de `npm install` e não abre janela: carrega o `src/app.js` com DOM, relógio e Tauri simulados (`tests/arnes.mjs`).
+`npm test` não precisa de `npm install` e não abre janela: carrega o `src/app.js` e o `src/mini.js` com DOM, relógio e Tauri simulados (`tests/arnes.mjs`).
 
 ## Configurar a rotina
 
@@ -59,7 +59,7 @@ Edite e use **Ajustes → Recarregar config**, ou **Ajustes → Importar config�
 | `presets` | Durações do foco: `[foco, pausa, pausa longa a cada 4]`, em minutos. |
 | `checklistNoite`, `fechamento.rotina` | Itens e rotina da aba Fechar o dia. |
 
-Tipos de passo (`t`): `texto` (`titulo`, `corpo`), `timer` (`min`, `dica`), `campo` (`rotulo`; com `tarefaEmDias`, a resposta vira uma tarefa ★), `contador` (`rotulo`, `alvo`; a rotina só fica completa ao bater o alvo), `lista_do_dia` (`porDia` com 7 nomes, `listas`), `copiar` (copia os campos como texto).
+Tipos de passo (`t`): `texto` (`titulo`, `corpo`), `timer` (`min`, `dica`), `campo` (`rotulo`; com `tarefaEmDias`, a resposta vira uma tarefa ★), `contador` (`rotulo`, `alvo` inteiro de 1 a 1000; a rotina só fica completa ao bater o alvo), `lista_do_dia` (`porDia` com 7 nomes, `listas`), `copiar` (copia os campos como texto).
 
 ## Licença
 

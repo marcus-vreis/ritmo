@@ -34,6 +34,8 @@ const ponte = {
 /* ---------------- utilidades ---------------- */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Para objeto indexado por nome que vem do config ou do estado: sem protótipo, "constructor" só existe se alguém escreveu.
+const mapa = o => Object.assign(Object.create(null), o);
 const pad = n => String(n).padStart(2, '0');
 const chaveDe = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const dataDe = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d) };
@@ -60,9 +62,37 @@ let CONFIG;
 const cor = ctx => CONFIG.contextos[ctx]?.cor || '#9ca3af';
 const nomeCtx = ctx => CONFIG.contextos[ctx]?.nome || ctx;
 
+const ALVO_MAX = 1000; // cada unidade é uma conta desenhada e um clique: folga para um terço ou um japamala, sem travar a tela
+const ehTexto = v => typeof v !== 'object' || v === null; // número e vazio aparecem como estão
+// Recusa o que quebraria o roteiro guiado. Passo de tipo desconhecido abre vazio, como antes.
+function errosDosPassos(passos, onde) {
+  if (!passos) return [];
+  if (!Array.isArray(passos)) return [`${onde} não é uma lista`];
+  return passos.flatMap((p, i) => {
+    const aqui = `${onde}[${i}]`, erros = [];
+    if (!ehObjeto(p)) return [`${aqui} não é um objeto`];
+    for (const campo of ['titulo', 'corpo', 'dica', 'rotulo', 'prefixoTarefa', 'ctxTarefa']) if (!ehTexto(p[campo])) erros.push(`${aqui}.${campo} não é um texto`);
+    if (p.t === 'contador' && !(Number.isInteger(p.alvo) && p.alvo >= 1 && p.alvo <= ALVO_MAX)) erros.push(`${aqui}.alvo: use um número inteiro de 1 a ${ALVO_MAX}`);
+    // Texto com número, como "20", funciona aqui e nos presets.
+    if (p.t === 'timer' && !(['number', 'string'].includes(typeof p.min) && p.min > 0 && p.min < Infinity)) erros.push(`${aqui}.min: use um número de minutos maior que zero`);
+    if (p.t === 'lista_do_dia') {
+      if (!p.porDia || ehTexto(p.porDia)) return [...erros, `${aqui}.porDia: use uma lista com 7 nomes`];
+      if (!ehObjeto(p.listas)) return [...erros, `${aqui}.listas: use um objeto com uma lista para cada nome`];
+      const listas = mapa(p.listas), nomes = Object.entries(p.porDia);
+      for (const [d, nome] of nomes) if (!ehTexto(nome)) erros.push(`${aqui}.porDia[${d}] não é um texto`);
+      for (const nome of new Set(nomes.map(([, nome]) => nome).filter(ehTexto))) { // só as que aparecem
+        if (!listas[nome]) continue;
+        if (!Array.isArray(listas[nome])) erros.push(`${aqui}.listas.${nome} não é uma lista`);
+        else listas[nome].forEach((x, j) => { if (!ehTexto(x)) erros.push(`${aqui}.listas.${nome}[${j}] não é um texto`) });
+      }
+    }
+    return erros;
+  });
+}
 function validarConfig(c) {
   const erros = [];
   if (!c.contextos || !c.rotinas || !c.semana) throw new Error('faltam "contextos", "rotinas" ou "semana"');
+  for (const campo of ['contextos', 'rotinas', 'presets']) c[campo] = mapa(c[campo]);
   for (let d = 0; d < 7; d++) {
     const L = c.semana[d];
     if (!Array.isArray(L)) { erros.push(`semana.${d} não é uma lista`); continue }
@@ -72,6 +102,7 @@ function validarConfig(c) {
       if (x.rotina && !c.rotinas[x.rotina]) erros.push(`semana.${d}[${i}]: rotina "${x.rotina}" não existe`);
     });
   }
+  for (const [r, R] of Object.entries(c.rotinas)) erros.push(...errosDosPassos(R?.passos, `rotinas.${r}.passos`));
   (c.habitos || []).forEach(h => { if (!c.rotinas[h]) erros.push(`hábito "${h}" não é uma rotina`) });
   (c.eventos || []).forEach((x, i) => {
     if (!/^\d{4}-\d\d-\d\d$/.test(x.data)) erros.push(`eventos[${i}]: data inválida (use AAAA-MM-DD)`);
@@ -81,12 +112,12 @@ function validarConfig(c) {
   });
   const fechar = c.fechamento?.rotina;
   if (fechar && !c.rotinas[fechar]) erros.push(`fechamento: rotina "${fechar}" não existe`);
-  Object.entries(c.presets || {}).forEach(([nome, p]) => {
+  Object.entries(c.presets).forEach(([nome, p]) => {
     // A pausa longa é opcional.
     if (!Array.isArray(p) || !(p[0] > 0 && p[1] >= 0 && (p[2] ?? 0) >= 0)) erros.push(`presets.${nome}: use [foco, pausa, pausa longa] em minutos`);
   });
   if (erros.length) throw new Error(erros.slice(0, 4).join('; '));
-  if (!Object.keys(c.presets || {}).length) c.presets = { '25/5': [25, 5, 15], '50/10': [50, 10, 20] };
+  if (!Object.keys(c.presets).length) c.presets = mapa({ '25/5': [25, 5, 15], '50/10': [50, 10, 20] });
   c.habitos ??= [];
   c.checklistNoite ??= [];
   c.eventos ??= [];
@@ -97,7 +128,9 @@ function descartarCores(c) {
   const erros = [];
   for (const [k, x] of Object.entries(c.contextos)) {
     if (!x?.cor || (typeof x.cor === 'string' && /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(x.cor))) continue;
-    erros.push(`contextos.${k}.cor: "${x.cor}" não é uma cor em hexadecimal, como #3b82f6`);
+    // JSON.stringify porque um objeto pode não virar texto: {"toString":1} faria o template lançar.
+    const valor = typeof x.cor === 'string' ? `"${x.cor}"` : JSON.stringify(x.cor);
+    erros.push(`contextos.${k}.cor: ${valor} não é uma cor em hexadecimal, como #3b82f6`);
     x.cor = undefined;
   }
   return erros.slice(0, 4).join('; ');
@@ -123,11 +156,31 @@ async function carregarConfig() {
   }
 }
 
+// Troca o config.json e passa a usar o novo. Se não der para gravar, avisa e nada muda.
+async function trocarConfig(txt) {
+  try { await ponte.salvar('config.json', txt) }
+  catch (e) { alert(`Não consegui gravar o config.json. O config anterior continua em uso: ${e.message ?? e}`); return false }
+  await carregarConfig(); agendarAncora();
+  return true;
+}
+
 /* ---------------- estado ---------------- */
 let S;
 const PADRAO = () => ({ dias: {}, tarefas: [], sessoes: [], inbox: [], youtube: [], timer: null, ultimo: {}, volume: 0.4, lembretes: true, ciclosGpu: [] });
 const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
 const ehNumero = v => v === null || Number.isFinite(v); // um NaN antigo foi salvo como null e conta como zero
+const FASES = ['foco', 'pausa', 'registro'];
+// Um timer de outra fase não tem tela. O tique só tiraria o que já venceu: pausado, ou com o fim no futuro, ficaria para sempre.
+function descartarTimer(e) {
+  const T = e.timer;
+  if (!T || FASES.includes(T.fase)) return '';
+  e.timer = null;
+  if (!T.pausado && !T.fimTs) return ''; // não era um bloco em andamento: nada a avisar
+  return '<b>O timer salvo no seu estado.json foi descartado</b>: "timer.fase" não é "foco", "pausa" nem "registro". O resto dos dados continua como estava.';
+}
+// O que chaveDe() escreve. Só a forma: se a data existe no calendário não é conferido.
+// "NaN-NaN-NaN" sai de um passo com tarefaEmDias que não é número; a tarefa nunca aparece, mas recusar custaria o estado inteiro.
+const DIA_GRAVADO = /^(\d{4,}-\d\d-\d\d|NaN-NaN-NaN)$/;
 // Recusa só o que quebraria uma tela, uma conta ou o que a pessoa marcasse depois. O resto passa como está.
 function conferirItens(e) {
   const exigir = (ok, campo, tipo) => { if (!ok) throw new Error(`"${campo}" não é ${tipo}`) };
@@ -146,7 +199,8 @@ function conferirItens(e) {
     e[lista]?.forEach((x, i) => exigir(x !== null, `${lista}[${i}]`, 'um objeto'));
   // Tarefa ou sessão sem dia nunca aparece.
   e.tarefas?.forEach((t, i) => {
-    if (typeof t.dia !== 'string') return;
+    if (t.dia === undefined || t.dia === null) return;
+    exigir(typeof t.dia === 'string' && DIA_GRAVADO.test(t.dia), `tarefas[${i}].dia`, 'uma data AAAA-MM-DD');
     exigir(typeof t.id === 'string', `tarefas[${i}].id`, 'um texto');
     exigir(t.migracoes === undefined || ehNumero(t.migracoes), `tarefas[${i}].migracoes`, 'um número');
   });
@@ -158,7 +212,7 @@ function conferirItens(e) {
   // A faixa do controle em Foco. Outro valor faz o WebAudio lançar ou estourar o som.
   exigir(e.volume === undefined || (Number.isFinite(e.volume) && e.volume >= 0 && e.volume <= 1), 'volume', 'um número de 0 a 1');
   const T = e.timer;
-  if (T && ['foco', 'pausa', 'registro'].includes(T.fase)) { // outra coisa o primeiro tique descarta
+  if (T && FASES.includes(T.fase)) { // o de outra fase sai em descartarTimer()
     exigir(ehNumero(T.duracaoMs), 'timer.duracaoMs', 'um número');
     if (T.fase !== 'pausa') exigir(ehNumero(T.iniTs), 'timer.iniTs', 'um número');
     if (T.fase !== 'registro' && T.pausado) exigir(ehNumero(T.restante), 'timer.restante', 'um número');
@@ -176,6 +230,7 @@ function interpretarEstado(txt) {
     if (ehObjeto(padrao) && !ehObjeto(e[campo])) throw new Error(`"${campo}" não é um objeto`);
   }
   conferirItens(e);
+  for (const d of Object.values(e.dias ?? {})) if (d) for (const c of ['habitos', 'campos']) d[c] = mapa(d[c]); // indexados pelo nome da rotina
   if (e.youtube) e.youtube = e.youtube.filter(ehIdYoutube); // outra coisa não toca nada: sai da lista sem recusar o resto
   return e;
 }
@@ -187,6 +242,7 @@ function interpretarBackup(txt) {
   return e;
 }
 let estadoTravado = false; // há um estado.json que não deu para ler ou copiar: não salvar por cima
+const TENTAR_DE_NOVO = 'Para tentar de novo, saia do app pelo ícone da bandeja e abra outra vez.'; // fechar a janela só a esconde
 const ERRO_NAO_UTF8 = 'o arquivo não é um texto UTF-8 válido'; // o mesmo texto do lib.rs
 async function carregarEstado() {
   let txt = null, e = null;
@@ -195,12 +251,14 @@ async function carregarEstado() {
     if (erro === ERRO_NAO_UTF8) await preservarEstado(erro);
     else { // arquivo preso por outro programa, erro de disco: o conteúdo pode estar bom
       estadoTravado = true;
-      avisar('estado', `<b>Não consegui ler seu estado.json</b>, então nada será salvo por enquanto. Para tentar de novo, saia do app pelo ícone da bandeja e abra outra vez. Motivo: ${esc(erro.message ?? erro)}`);
+      avisar('estado', `<b>Não consegui ler seu estado.json</b>, então nada será salvo por enquanto. ${TENTAR_DE_NOVO} Motivo: ${esc(erro.message ?? erro)}`);
     }
   }
   try { if (txt !== null) e = interpretarEstado(txt) }
   catch (erro) { await preservarEstado(erro) }
   S = Object.assign(PADRAO(), e);
+  const aviso = descartarTimer(S);
+  if (aviso) avisar('estado', aviso);
 }
 // Guarda o arquivo original em outro antes que o próximo salvar() o substitua.
 // Quem copia é o Rust, em bytes: o arquivo pode nem ter sido lido como texto.
@@ -211,14 +269,14 @@ async function preservarEstado(erro) {
     avisar('estado', `<b>Seu estado.json tem um erro</b>, começando do zero por enquanto. O original está em ${esc(copia)}: ${esc(erro.message ?? erro)}`);
   } catch (falha) {
     estadoTravado = true;
-    avisar('estado', `<b>Seu estado.json tem um erro</b> e não consegui copiar o original, então nada será salvo por enquanto: ${esc(falha.message ?? falha)}`);
+    avisar('estado', `<b>Seu estado.json tem um erro</b> e não consegui copiar o original, então nada será salvo por enquanto. ${TENTAR_DE_NOVO} Motivo: ${esc(falha.message ?? falha)}`);
   }
 }
 function salvar() {
   if (estadoTravado) return;
   ponte.salvar('estado.json', JSON.stringify(S)).catch(err => toast('Erro ao salvar: ' + err));
 }
-function dia(k) { return S.dias[k] ??= { habitos: {}, campos: {}, lazer: {}, checklist: {}, fechado: false } }
+function dia(k) { return S.dias[k] ??= { habitos: mapa(), campos: mapa(), lazer: {}, checklist: {}, fechado: false } }
 // Blocos da semana-tipo mais os eventos com data daquele dia, em ordem de horário.
 // `chave` identifica o bloco no estado (lazer marcado) e não muda quando entra ou sai um evento.
 function blocosDe(k) {
@@ -510,7 +568,7 @@ function renderSemana() {
     }).join('');
     return `<tr><td>${esc(CONFIG.rotinas[r].nome)}</td>${cels}<td class="muted"><b style="color:var(--ink)">${pts}</b>/7</td></tr>`;
   }).join('');
-  const horas = {};
+  const horas = mapa();
   for (const s of S.sessoes) if (s.dia >= seg && s.dia <= dias7[6]) horas[s.ctx] = (horas[s.ctx] || 0) + s.minutos / 60;
   let lazerFeito = 0, lazerPlan = 0;
   dias7.forEach(k => blocosDe(k).forEach(x => { if (x.lazer) { lazerPlan++; if (S.dias[k]?.lazer[x.chave]) lazerFeito++ } }));
@@ -692,7 +750,8 @@ function renderAjustes() {
     const f = e.target.files[0]; if (!f) return;
     const txt = await f.text();
     try { validarConfig(JSON.parse(txt)) } catch (err) { return alert('Config inválido: ' + err.message) }
-    await ponte.salvar('config.json', txt); await carregarConfig(); agendarAncora(); toast('Config importado.'); render();
+    if (await trocarConfig(txt)) { toast('Config importado.'); render() }
+    else e.target.value = ''; // senão, escolher o mesmo arquivo de novo não dispararia nada
   };
   $('#impEstado').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -701,7 +760,7 @@ function renderAjustes() {
     if (!confirm('Substituir todos os dados atuais pelo arquivo?')) return;
     silenciar(); // o som era do bloco que está sendo substituído
     S = Object.assign(PADRAO(), d);
-    estadoTravado = false; avisar('estado', '');
+    estadoTravado = false; avisar('estado', descartarTimer(S));
     salvar(); migrar(); agendarTimer(); agendarAncora(); toast('Dados importados.'); render();
   };
 }
@@ -721,7 +780,7 @@ function renderModal() {
     <div class="tempo-modal" id="mTimer">${M.fimTs ? mmss(M.fimTs - Date.now()) : `${esc(pad(p.min))}:00`}</div>
     <div class="linha" style="justify-content:center">${M.fimTs ? '' : `<button class="btn" data-m="timer">Iniciar ${esc(p.min)} min</button>`}</div>`;
   if (p.t === 'campo') c = `<label class="rot" style="font-size:15px;color:var(--ink)">${esc(p.rotulo)}</label><textarea id="mCampo">${esc(campos[M.i] || '')}</textarea>`;
-  if (p.t === 'lista_do_dia') { const nome = p.porDia[dataDe(M.k).getDay()]; c = `<h4>${esc(p.titulo || '')} ${esc(nome)}</h4><div class="texto-passo">${(p.listas[nome] || []).map((x, i) => `${i + 1}. ${esc(x)}`).join('\n')}</div>` }
+  if (p.t === 'lista_do_dia') { const nome = p.porDia[dataDe(M.k).getDay()]; c = `<h4>${esc(p.titulo || '')} ${esc(nome)}</h4><div class="texto-passo">${(mapa(p.listas)[nome] || []).map((x, i) => `${i + 1}. ${esc(x)}`).join('\n')}</div>` }
   if (p.t === 'contador') { const n = contado(campos[M.i]); c = `<h4>${esc(p.rotulo)}: ${n} de ${esc(p.alvo)}</h4><div class="contas">${[...Array(p.alvo)].map((_, i) => `<span class="conta ${i < n ? 'on' : ''}"></span>`).join('')}</div><div class="linha"><button class="btn" data-m="mais">+1</button><button class="btn fantasma" data-m="menos">−1</button></div>` }
   if (p.t === 'copiar') c = `<h4>Pronto</h4><p class="muted">Copie e leve para onde precisar.</p><button class="btn" data-m="copiar">Copiar como texto</button>`;
   $('#modal').innerHTML = `<div class="topo-modal"><h3>${esc(R.nome)}</h3><button class="btn peq fantasma" data-m="fechar">✕</button></div>
@@ -805,7 +864,7 @@ document.addEventListener('click', async e => {
     case 'lembretes': S.lembretes = !S.lembretes; agendarAncora(); break;
     case 'abrirPasta': ponte.abrirPasta(); return;
     case 'recarregar': await carregarConfig(); agendarAncora(); toast('Config recarregado.'); break;
-    case 'configExemplo': if (!confirm('Sobrescrever seu config.json pela rotina de exemplo?')) return; await ponte.salvar('config.json', await exemplo()); await carregarConfig(); agendarAncora(); break;
+    case 'configExemplo': if (!confirm('Sobrescrever seu config.json pela rotina de exemplo?')) return; if (!await trocarConfig(await exemplo())) return; break;
     case 'exportar': {
       const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
       const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `ritmo-backup-${hoje()}.json`; l.click(); return;

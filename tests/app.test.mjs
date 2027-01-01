@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { abrir, configCom, EXEMPLO, lerHtml } from './arnes.mjs';
+import { abrir, abrirMini, configCom, EXEMPLO, lerHtml } from './arnes.mjs';
 
 const TERCA_10H = '2026-12-29T10:00:00';
 const SEM_SOM = { ultimo: { som: 'nenhum' } };
@@ -233,7 +233,7 @@ test('o aviso aponta a cópia que o Rust escolheu quando já havia uma igual', a
 test('sem conseguir copiar o estado.json corrompido, o app não salva por cima dele', async () => {
   const original = '{ "tarefas": [';
   const app = await abrir({ agora: TERCA_10H, estado: original, recusar: nome => nome !== 'estado.json' && nome !== 'config.json' });
-  assert.match(app.$('#aviso').innerHTML, /nada será salvo/);
+  assert.match(app.$('#aviso').innerHTML, /nada será salvo por enquanto\. Para tentar de novo, saia do app pelo ícone da bandeja e abra outra vez\. Motivo: disco cheio</);
   anotar(app, 'nova');
   assert.equal(app.arquivos['estado.json'], original);
 });
@@ -381,6 +381,7 @@ const QUEBRAM = [
   [{ tarefas: [null] }, '"tarefas[0]" não é um objeto'],
   ...[undefined, 5].map(id => [{ tarefas: [{ ...tarefa('a', '2026-12-29'), id }] }, '"tarefas[0].id" não é um texto']),
   [{ tarefas: [tarefa('a', '2026-12-28', { migracoes: '1' })] }, '"tarefas[0].migracoes" não é um número'],
+  ...[['2026-12-01'], {}, { toString: 1 }, 5, true, '', 'amanhã', '01/12/2026', '2026-12-1', '2026-12-01T10:00', '2026-12-01\n'].map(dia => [{ tarefas: [tarefa('a', dia)] }, '"tarefas[0].dia" não é uma data AAAA-MM-DD']),
   [{ inbox: [null] }, '"inbox[0]" não é um objeto'],
   [{ ciclosGpu: [null] }, '"ciclosGpu[0]" não é um objeto'],
   [{ ciclosGpu: [CICLO, sem(CICLO, 'inicioMs')] }, '"ciclosGpu[1].inicioMs" não é um número'],
@@ -426,9 +427,11 @@ test('o que é estranho mas não quebra continua aceito', async () => {
     { sessoes: [{}, 5, sem(SESSAO, 'dia'), sem(sem(SESSAO, 'tarefa'), 'resultado')] },
     { sessoes: [{ ...SESSAO, minutos: null }, SESSAO] }, // um NaN antigo é salvo como null
     { tarefas: [{}, 5, { id: 'x', dia: '2026-12-29' }, sem(tarefa('a', '2026-12-29'), 'migracoes')] },
+    { tarefas: [tarefa('a', null)] }, // como sem dia: nunca aparece
+    { tarefas: [tarefa('a', '2026-02-31'), tarefa('b', 'NaN-NaN-NaN')] }, // a segunda é o que o próprio app grava com um tarefaEmDias que não é número
     { inbox: [{}, 5], youtube: [null, 5] },
     { ciclosGpu: [{ ...CICLO, inicioMs: null }] },
-    ...['x', {}, 0].map(timer => ({ timer })), // o primeiro tique descarta
+    ...['x', {}, 0].map(timer => ({ timer })), // sai calado na carga
     { timer: sem(FOCO_ATE_10H25, 'fimTs') },
     { timer: sem(REGISTRO, 'fimTs') },
     { timer: { ...sem(FOCO_ATE_10H25, 'iniTs'), fase: 'pausa' } },
@@ -656,11 +659,12 @@ test('id de tarefa não vira marcação, e os botões continuam achando a tarefa
   assert.deepEqual(app.ver('S.tarefas.map(t => t.feito)'), [false, true]);
 });
 
-test('contagem de adiamentos que a migração transforma em texto não vira marcação', async () => {
-  // Com o dia numa lista a tarefa não é conferida na carga, mas a comparação de datas a traz para hoje.
-  await naoViraMarcacao(async migracoes => telas(await abrir({
-    agora: TERCA_10H, config: configCom([]), estado: { tarefas: [tarefa('antiga', ['2026-12-01'], { migracoes })] },
-  }), 'hoje', 'fechamento'));
+test('contagem de adiamentos estranha que chegue à memória não vira marcação', async () => {
+  await naoViraMarcacao(async migracoes => {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([]), estado: { tarefas: [tarefa('antiga', '2026-12-01')] } });
+    app.ver(`S.tarefas[0].migracoes = ${JSON.stringify(migracoes)}`);
+    return telas(app, 'hoje', 'fechamento');
+  });
 });
 
 test('estado de hábito estranho que chegue à memória não vira marcação na Semana', async () => {
@@ -698,18 +702,27 @@ test('texto guardado onde hoje há um contador conta como zero e não vira marca
   assert.equal(cheio.ver('dia(hoje()).habitos.oracao'), 'completo');
 });
 
-test('fase desconhecida do timer não vira marcação no Foco', async () => {
-  // Pausado, ou com o fim no futuro, o timer de fase estranha não é descartado pelo primeiro tique.
+/** Troca direto na memória o que a carga recusaria no timer. */
+const trocarTimer = (app, extra) => app.ver(`Object.assign(S.timer, ${JSON.stringify(extra)})`);
+
+test('fase desconhecida do timer que chegue à memória não vira marcação no Foco', async () => {
   for (const extra of [{ pausado: true, restante: 60000 }, { pausado: false }])
-    await naoViraMarcacao(async fase => telas(await abrir({ agora: TERCA_10H, estado: { timer: { ...FOCO_ATE_10H25, ...extra, fase } } }), 'foco', 'hoje'));
+    await naoViraMarcacao(async fase => {
+      const app = await abrir({ agora: TERCA_10H, estado: { timer: FOCO_ATE_10H25 } });
+      trocarTimer(app, { ...extra, fase });
+      return telas(app, 'foco', 'hoje');
+    });
 });
 
-// Config em que toda chave e todo valor que aparece na tela traz `v`. O que é conta (metas, alvo, minutos) também.
+/** Troca direto na memória o que a carga recusaria nos passos da primeira rotina: o escape da tela é a segunda barreira. */
+const trocarPassos = (app, trocas) => app.ver(`Object.entries(${JSON.stringify(trocas)}).forEach(([i, x]) => Object.assign(Object.values(CONFIG.rotinas)[0].passos[i], x))`);
+
+// Config em que toda chave e todo valor que aparece na tela traz `v`. As metas, que são conta, também.
 const configCheio = v => configCom([], {
   contextos: { [`${v}-ctx`]: { nome: `${v}-nome`, metaHoras: `${v}-horas` }, [`${v}-lazer`]: { nome: 'Lazer', metaBlocos: `${v}-blocos` } },
   rotinas: { [`${v}-rot`]: { nome: `${v}-rotina`, minimo: `${v}-minimo`, passos: [
-    { t: 'timer', titulo: `${v}-timer`, dica: `${v}-dica`, min: `${v}-min` },
-    { t: 'contador', rotulo: `${v}-contador`, alvo: `${v}-alvo` },
+    { t: 'timer', titulo: `${v}-timer`, dica: `${v}-dica`, min: 5 },
+    { t: 'contador', rotulo: `${v}-contador`, alvo: 3 },
   ] } },
   habitos: [`${v}-rot`], fechamento: { rotina: `${v}-rot` }, checklistNoite: [`${v}-check`],
   presets: { [`${v}-preset`]: [25, 5, 15] },
@@ -725,6 +738,7 @@ test('chaves, rótulos e números do config não viram marcação', async () => 
     await naoViraMarcacao(async v => {
       const app = await abrir({ agora, config: configCheio(v), estado: { sessoes: [{ ...SESSAO, ctx: `${v}-ctx` }] } });
       assert.equal(app.$('#aviso').innerHTML, '');
+      trocarPassos(app, { 0: { min: `${v}-min` }, 1: { alvo: `${v}-alvo` } });
       let html = telas(app, 'hoje', 'foco', 'semana', 'fechamento');
       await app.clicar(app.$('#fechamento').innerHTML.match(/<button[^>]*data-act="abrirRotina"[^>]*>/)[0]);
       html += app.$('#modal').innerHTML;
@@ -748,8 +762,11 @@ test('contexto, rotina e preset com nome estranho continuam funcionando pelos bo
 const configComCor = cor => configCom([ALMOCO], { contextos: { vida: { nome: 'Vida', cor } } });
 const corDoAlmoco = app => { app.irPara('hoje'); return app.$('#hoje').innerHTML.match(/class="ponto" style="background:([^"]*)"><\/span><\/span>/)[1] };
 
+const CORES_BOAS = ['#3b82f6', '#3B82F6', '#abc', '#abcd', '#3b82f680'];
+const CORES_RUINS = [{ toString: 1 }, HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, true, {}, ['#3b82f6']];
+
 test('cor em hexadecimal é usada como está, e sem cor vale a padrão', async () => {
-  for (const [cor, esperada] of [...['#3b82f6', '#3B82F6', '#abc', '#abcd', '#3b82f680'].map(c => [c, c]), ...[undefined, null, ''].map(c => [c, '#9ca3af'])]) {
+  for (const [cor, esperada] of [...CORES_BOAS.map(c => [c, c]), ...[undefined, null, ''].map(c => [c, '#9ca3af'])]) {
     const app = await abrir({ agora: TERCA_10H, config: configComCor(cor) });
     assert.equal(app.$('#aviso').innerHTML, '', String(cor));
     assert.equal(corDoAlmoco(app), esperada);
@@ -757,13 +774,13 @@ test('cor em hexadecimal é usada como está, e sem cor vale a padrão', async (
 });
 
 test('cor fora do formato cai na padrão com aviso, sem perder o resto do config nem mexer no arquivo', async () => {
-  for (const cor of [HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, true, {}, ['#3b82f6']]) {
-    const config = configComCor(cor);
+  for (const cor of CORES_RUINS) {
+    const config = configComCor(cor), mostrado = typeof cor === 'string' ? `"${cor}"` : JSON.stringify(cor);
     const conferir = app => {
       const { tags, valores } = lerHtml(app.$('#aviso').innerHTML);
       assert.deepEqual(tags, ['div class', 'b', '/b', '/div'], config);
       assert.match(valores.join(''), /Seu config\.json tem um erro, usando a cor padrão.*contextos\.vida\.cor/);
-      assert.ok(valores.join('').includes(String(cor)), config);
+      assert.ok(valores.join('').includes(`contextos.vida.cor: ${mostrado} não é`), config);
       assert.equal(corDoAlmoco(app), '#9ca3af');
       assert.deepEqual(app.ver('blocosDe(hoje()).map(x => x.titulo)'), ['Almoço']); // o config é o da pessoa, não o exemplo
       assert.equal(app.arquivos['config.json'], config);
@@ -797,14 +814,14 @@ test('sem conseguir criar o config de exemplo na primeira execução, o aviso n�
 });
 
 /** Abre o app com um valor de `m(nome)` em cada campo de texto livre do config, do estado e do monitor,
-    passa por todas as telas e devolve o HTML de cada uma. */
-async function percorrer(m, agora, timer) {
+    passa por todas as telas e devolve o HTML de cada uma. `timerEmMemoria` entra só depois da carga, que o recusaria. */
+async function percorrer(m, agora, timer, timerEmMemoria) {
   const rotina = {
     nome: m('rotina.nome'), minimo: m('rotina.minimo'), passos: [
       { t: 'texto', titulo: m('texto.titulo'), corpo: m('texto.corpo') },
-      { t: 'timer', titulo: m('timer.titulo'), dica: m('timer.dica'), min: m('timer.min') },
+      { t: 'timer', titulo: m('timer.titulo'), dica: m('timer.dica'), min: 5 },
       { t: 'campo', rotulo: m('campo.rotulo'), tarefaEmDias: 1, prefixoTarefa: m('campo.prefixo'), ctxTarefa: m('campo.ctx') },
-      { t: 'contador', rotulo: m('contador.rotulo'), alvo: m('contador.alvo') },
+      { t: 'contador', rotulo: m('contador.rotulo'), alvo: 3 },
       { t: 'lista_do_dia', titulo: m('lista.titulo'), porDia: Array(7).fill(m('lista.nome')), listas: { [m('lista.nome')]: [m('lista.item')] } },
       { t: 'copiar', titulo: m('copiar.titulo') },
       { t: m('passo.t') },
@@ -827,7 +844,7 @@ async function percorrer(m, agora, timer) {
     tarefas: [
       tarefa(m('tarefa.texto'), '2026-12-29', { id: m('tarefa.id'), ctx: m('tarefa.ctx') }),
       tarefa(m('adiada.texto'), '2026-12-29', { id: m('adiada.id'), migracoes: 3 }),
-      tarefa(m('migrada.texto'), ['2026-12-01'], { id: m('migrada.id'), migracoes: m('migrada.migracoes') }),
+      tarefa(m('migrada.texto'), '2026-12-01', { id: m('migrada.id') }),
       tarefa(m('amanha.texto'), '2026-12-30', { top: true }),
     ],
     sessoes: [{ ...SESSAO, ctx: m('sessao.ctx'), tarefa: m('sessao.tarefa'), passo: m('sessao.passo'), resultado: m('sessao.resultado') }],
@@ -845,6 +862,9 @@ async function percorrer(m, agora, timer) {
     timer: timer && { ...FOCO_ATE_10H25, tarefa: m('timer.tarefa'), passo: m('timer.passo'), ctx: m('timer.ctx'), preset: m('timer.preset'), som: m('timer.som'), ...timer(m) },
   });
   const app = await abrir({ agora, config, estado });
+  trocarPassos(app, { 1: { min: m('timer.min') }, 3: { alvo: m('contador.alvo') } });
+  if (timerEmMemoria) trocarTimer(app, timerEmMemoria(m));
+  app.ver(`S.tarefas[2].migracoes = ${JSON.stringify(m('migrada.migracoes'))}`);
   const gpu = { nome: m('gpu.nome'), uso: 90, processos: [{ nome: m('gpu.processo'), pid: 1, vram: null }] };
   const leitura = amostra(16e9, { ponto: m('disco.ponto'), livre: 25, total: 100 });
   app.emitir('sistema', [{ ...leitura, gpus: [{ ...leitura.gpus[0], ...gpu }] }, false]);
@@ -869,6 +889,8 @@ async function percorrer(m, agora, timer) {
   // Um estado e um config recusados levam o nome do campo para o aviso.
   const recusado = await abrir({ agora, config: configCom([{ ...ALMOCO, ctx: m('recusado.ctx') }]), estado: { dias: { [m('recusado.dia')]: 5 } } });
   vistas.push(['#aviso', recusado.$('#aviso').innerHTML]);
+  const passoRecusado = await abrir({ agora, config: configCom([], { rotinas: { [m('recusada.rotina')]: { passos: 5 } } }) });
+  vistas.push(['#aviso', passoRecusado.$('#aviso').innerHTML]);
   return vistas;
 }
 
@@ -882,7 +904,7 @@ test('varredura: nenhum texto livre do config ou do estado vira marcação em ne
     [TERCA_10H, () => ({ pausado: true, restante: 60000 })],
     [TERCA_10H, () => ({ fase: 'pausa' })],
     [TERCA_10H, () => ({ fase: 'registro' })],
-    [TERCA_10H, m => ({ fase: m('timer.fase'), pausado: m('timer.pausado'), restante: 60000 })],
+    [TERCA_10H, () => ({}), m => ({ fase: m('timer.fase'), pausado: m('timer.pausado'), restante: 60000 })],
   ];
   for (const cena of cenas) {
     const sujas = await percorrer(marcar, ...cena), limpas = await percorrer(nome => `«${nome}»`, ...cena);
@@ -902,4 +924,220 @@ test('varredura: nenhum texto livre do config ou do estado vira marcação em ne
     'lazer.chave', 'lazer.valor', 'passo.t', 'sessao.passo', 'tarefa.ctx', 'timer.ctx', 'timer.pausado',
     'timer.preset', 'timer.som', 'ultimo.ctx', 'ultimo.passo', 'ultimo.preset', 'youtube',
   ]);
+});
+
+// Nomes que todo objeto comum já herda: usados como chave, encontram o que ninguém escreveu.
+const HERDADOS = ['constructor', 'toString', 'hasOwnProperty', '__proto__'];
+
+test('sessão com contexto de nome herdado entra na conta da Semana', async () => {
+  for (const ctx of HERDADOS) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([]), estado: { sessoes: [{ ...SESSAO, ctx, minutos: 30 }, { ...SESSAO, ctx, minutos: 60 }] } });
+    app.irPara('semana');
+    assert.match(app.$('#semana').innerHTML, new RegExp(`</span>${ctx}: 1\\.5 h de foco<`), ctx);
+  }
+});
+
+test('preset lembrado com nome herdado cai no primeiro do config', async () => {
+  for (const preset of HERDADOS) {
+    const app = await abrir({ agora: TERCA_10H, estado: { ultimo: { som: 'nenhum', preset } } });
+    assert.deepEqual(await pausas(app, 1), [5], preset);
+    // Preset do bloco em andamento, que a pausa consulta.
+    const outro = await abrir({ agora: TERCA_10H, estado: { ...SEM_SOM, timer: { ...FOCO_ATE_10H25, preset } } });
+    outro.avancar(25);
+    outro.enviar('#formReg');
+    assert.equal(outro.ver('S.timer.duracaoMs') / 60000, 5, preset);
+  }
+});
+
+test('contexto ou rotina de nome herdado que o config não declara é apontado como erro', async () => {
+  for (const nome of HERDADOS) for (const [config, motivo] of [
+    [configCom([{ ...ALMOCO, ctx: nome }]), `semana.0[0]: contexto "${nome}" não existe`],
+    [configCom([{ ...REVISAO, rotina: nome }]), `semana.0[0]: rotina "${nome}" não existe`],
+    [configCom([], { eventos: [{ ...DENTISTA, ctx: nome }] }), `eventos[0]: contexto "${nome}" não existe`],
+    [configCom([], { eventos: [{ ...DENTISTA, rotina: nome }] }), `eventos[0]: rotina "${nome}" não existe`],
+    [configCom([], { habitos: [nome] }), `hábito "${nome}" não é uma rotina`],
+    [configCom([], { fechamento: { rotina: nome } }), `fechamento: rotina "${nome}" não existe`],
+  ]) {
+    const app = await abrir({ agora: TERCA_10H, config });
+    assert.ok(lerHtml(app.$('#aviso').innerHTML).valores.join('').includes(motivo), `${motivo}: ${app.$('#aviso').innerHTML}`);
+    assert.equal(app.arquivos['config.json'], config);
+  }
+});
+
+test('rotina de nome herdado começa o dia sem marca e guarda o que a pessoa fizer', async () => {
+  for (const nome of HERDADOS) {
+    const config = configCom([{ ...REVISAO, rotina: nome }], {
+      rotinas: Object.fromEntries([[nome, { nome: 'Revisão', minimo: 'Uma linha.', passos: [{ t: 'campo', rotulo: 'Como foi?' }] }]]), habitos: [nome],
+    });
+    const feitos = app => { app.irPara('semana'); return app.$('#semana').innerHTML.match(/<b style="color:var\(--ink\)">(\d)<\/b>\/7/)[1] };
+    // Num dia novo e num que já veio do estado.json.
+    for (const estado of [null, diaCom({})]) {
+      const app = await abrir({ agora: TERCA_10H, config, estado });
+      assert.equal(app.alarmes.ancora?.titulo, 'Revisão do dia', nome);
+      assert.equal(feitos(app), '0', nome);
+      app.irPara('hoje');
+      await app.clicar(app.$('#hoje').innerHTML.match(/<button[^>]*data-act="abrirRotina"[^>]*>/)[0]);
+      app.$('#mCampo').value = 'bem';
+      app.clicarModal('completo');
+      assert.equal(feitos(app), '1', nome);
+      assert.equal(app.alarmes.ancora, undefined);
+
+      const outro = await abrir({ agora: TERCA_10H, config, estado: app.arquivos['estado.json'] });
+      assert.equal(outro.$('#aviso').innerHTML, '');
+      assert.equal(feitos(outro), '1', nome);
+      await outro.clicar(`data-act="abrirRotina" data-r="${nome}"`);
+      assert.match(outro.$('#modal').innerHTML, />bem<\/textarea>/, nome);
+    }
+  }
+});
+
+const configComPasso = (...passos) => configCom([], { rotinas: { oracao: { nome: 'Oração', passos } } });
+const abrirRoteiro = async config => {
+  const app = await abrir({ agora: TERCA_10H, config });
+  assert.equal(app.$('#aviso').innerHTML, '', config);
+  await app.clicar('data-act="abrirRotina" data-r="oracao"');
+  return app;
+};
+
+test('lista do dia com nome herdado que o passo não traz aparece vazia', async () => {
+  for (const nome of HERDADOS) {
+    const passo = { t: 'lista_do_dia', titulo: 'Hoje:', porDia: Array(7).fill(nome), listas: {} };
+    const app = await abrirRoteiro(configComPasso(passo));
+    assert.ok(app.$('#modal').innerHTML.includes(`<h4>Hoje: ${nome}</h4><div class="texto-passo"></div>`), nome);
+    const comLista = await abrirRoteiro(configComPasso({ ...passo, listas: Object.fromEntries([[nome, ['um', 'dois']]]) }));
+    assert.ok(comLista.$('#modal').innerHTML.includes('<div class="texto-passo">1. um\n2. dois</div>'), nome);
+  }
+});
+
+test('passo de roteiro que não abriria é apontado como erro do config, com o campo', async () => {
+  const contador = alvo => ({ t: 'contador', rotulo: 'Contas', alvo }), timer = min => ({ t: 'timer', min });
+  const lista = extra => ({ t: 'lista_do_dia', porDia: Array(7).fill('a'), listas: { a: ['um'] }, ...extra });
+  const casos = [
+    ...[-1, 0, 1.5, '3', 'muitas', null, undefined, true, [3], {}, 1001, 1e9].map(alvo => [contador(alvo), 'alvo: use um número inteiro de 1 a 1000']),
+    ...[-5, 0, '', 'vinte', null, undefined, true, [20], {}].map(min => [timer(min), 'min: use um número de minutos maior que zero']),
+    ...[undefined, null, 'a', 5].map(porDia => [lista({ porDia }), 'porDia: use uma lista com 7 nomes']),
+    ...[undefined, null, 'a', 5].map(listas => [lista({ listas }), 'listas: use um objeto com uma lista para cada nome']),
+    ...['um', 5, {}].map(a => [lista({ listas: { a } }), 'listas.a não é uma lista']),
+    [lista({ porDia: ['a', { toString: 1 }] }), 'porDia[1] não é um texto'],
+    [lista({ listas: { a: ['um', { toString: 1 }] } }), 'listas.a[1] não é um texto'],
+    ...['titulo', 'corpo', 'dica', 'rotulo', 'prefixoTarefa', 'ctxTarefa'].map(campo => [{ t: 'texto', [campo]: { toString: 1 } }, `${campo} não é um texto`]),
+  ];
+  for (const [passo, motivo] of casos) {
+    const config = configComPasso({ t: 'texto', corpo: 'Respire.' }, passo), onde = `rotinas.oracao.passos[1].${motivo}`;
+    const app = await abrir({ agora: TERCA_10H, config });
+    const aviso = lerHtml(app.$('#aviso').innerHTML).valores.join('');
+    assert.ok(aviso.includes('usando o exemplo') && aviso.endsWith(onde), `${JSON.stringify(passo)}: ${aviso}`);
+    assert.equal(app.arquivos['config.json'], config);
+
+    const outro = await abrir({ agora: TERCA_10H });
+    outro.irPara('ajustes');
+    await outro.escolherArquivo('#impConfig', config);
+    assert.deepEqual(outro.alertas, ['Config inválido: ' + onde]);
+    assert.equal(outro.arquivos['config.json'], EXEMPLO);
+  }
+  for (const [passos, motivo] of [['abc', 'passos não é uma lista'], [{}, 'passos não é uma lista'], [[null], 'passos[0] não é um objeto'], [['Respire.'], 'passos[0] não é um objeto']]) {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([], { rotinas: { oracao: { nome: 'Oração', passos } } }) });
+    assert.ok(app.$('#aviso').innerHTML.endsWith(`rotinas.oracao.${motivo}</div>`), app.$('#aviso').innerHTML);
+  }
+});
+
+test('passos dentro da faixa abrem, e minutos em texto continuam aceitos', async () => {
+  for (const [passo, esperado] of [
+    [{ t: 'contador', rotulo: 'Contas', alvo: 1 }, /Contas: 0 de 1</],
+    [{ t: 'contador', rotulo: 'Contas', alvo: 1000 }, /Contas: 0 de 1000<.*(<span class="conta "><\/span>){1000}/],
+    [{ t: 'timer', min: 20 }, /20:00/],
+    [{ t: 'timer', min: '20' }, /20:00/],
+    [{ t: 'timer', min: 0.5 }, /Iniciar 0\.5 min/],
+    [{ t: 'lista_do_dia', porDia: ['a'], listas: { _obs: 'nota', a: null } }, /class="texto-passo"><\/div>/],
+    [{ t: 'texto', titulo: null, corpo: 5 }, /class="texto-passo">5<\/div>/],
+    [{ t: 'outro' }, /Oração/],
+  ]) assert.match((await abrirRoteiro(configComPasso(passo))).$('#modal').innerHTML, esperado);
+});
+
+test('tarefa com a data que o app grava quando tarefaEmDias não é número não faz recusar o estado', async () => {
+  const config = configComPasso({ t: 'campo', rotulo: 'Entrega', tarefaEmDias: 'amanhã' });
+  const app = await abrirRoteiro(config);
+  app.$('#mCampo').value = 'relatório';
+  app.clicarModal('completo');
+  anotar(app, 'nova');
+  assert.equal(app.ver('S.tarefas[0].dia'), 'NaN-NaN-NaN');
+  const outro = await abrir({ agora: TERCA_10H, config, estado: app.arquivos['estado.json'] });
+  assert.equal(outro.$('#aviso').innerHTML, '');
+  assert.deepEqual(textos(outro), ['relatório', 'nova']);
+});
+
+test('sem conseguir gravar o config.json, importar ou voltar ao exemplo avisa e mantém o config em uso', async () => {
+  const atual = configCom([ALMOCO, REVISAO]), novo = configCom([LEITURA]);
+  const acoes = [
+    app => app.escolherArquivo('#impConfig', novo),
+    app => app.clicar('data-act="configExemplo"'),
+  ];
+  for (const [i, agir] of acoes.entries()) {
+    let cheio = true;
+    const app = await abrir({ agora: TERCA_10H, config: atual, recusar: nome => nome === 'config.json' && cheio });
+    app.irPara('ajustes');
+    const tela = app.$('#ajustes').innerHTML, config = app.ver('CONFIG');
+    const input = await agir(app);
+    assert.deepEqual(app.alertas, ['Não consegui gravar o config.json. O config anterior continua em uso: disco cheio']);
+    assert.equal(app.arquivos['config.json'], atual);
+    assert.deepEqual(app.ver('CONFIG'), config);
+    assert.equal(app.$('#aviso').innerHTML, '');
+    assert.equal(app.$('#ajustes').innerHTML, tela);
+    assert.equal(app.$('#toast')?.textContent ?? '', '');
+    assert.equal(app.alarmes.ancora.titulo, 'Revisão do dia');
+    if (input) assert.equal(input.value, ''); // sem isto, escolher o mesmo arquivo de novo não dispara nada
+
+    // Liberado o disco, a mesma ação funciona.
+    cheio = false;
+    await agir(app);
+    assert.equal(app.alertas.length, 1);
+    assert.equal(app.arquivos['config.json'], [novo, EXEMPLO][i]);
+    assert.equal(app.alarmes.ancora.titulo, ['Ler', 'Preparar a reunião de amanhã'][i]);
+  }
+});
+
+test('o aviso de erro do config.json continua na tela quando não dá para voltar ao exemplo', async () => {
+  const app = await abrir({ agora: TERCA_10H, config: '{', recusar: nome => nome === 'config.json' });
+  const aviso = app.$('#aviso').innerHTML;
+  assert.match(aviso, /Seu config\.json tem um erro/);
+  await app.clicar('data-act="configExemplo"');
+  assert.equal(app.alertas.length, 1);
+  assert.equal(app.$('#aviso').innerHTML, aviso);
+  assert.equal(app.arquivos['config.json'], '{');
+});
+
+test('o widget confere a cor de novo, com a mesma regra da janela principal', () => {
+  for (const [cor, esperada] of [...CORES_BOAS.map(c => [c, c]), ...[...CORES_RUINS, undefined, null, ''].map(c => [c, '#9ca3af'])]) {
+    const mini = abrirMini();
+    mini.emitir('mini', { timer: null, atual: null, prox: { ini: '12:00', fim: '13:00', titulo: 'Almoço', cor } });
+    assert.match(mini.html(), /12:00 Almoço/);
+    assert.equal(mini.html().match(/class="ponto" style="background:(.*?)"><\/span><span class="m">depois/s)[1], esperada, JSON.stringify(cor));
+  }
+});
+
+test('timer salvo com fase desconhecida é descartado na carga, com aviso, e o resto do estado fica', async () => {
+  // Pausado, ou com o fim no futuro, o tique nunca o tiraria dali.
+  const casos = [{ toString: 1 }, 'outra', null, 5, ['foco']].flatMap(fase => [
+    { ...FOCO_ATE_10H25, fase, pausado: true, restante: 60000 }, { ...FOCO_ATE_10H25, fase }, { fase, pausado: true },
+  ]);
+  const conferir = (app, onde) => {
+    assert.match(app.$('#aviso').innerHTML, /timer.*descartado.*timer\.fase/, onde);
+    assert.equal(app.ver('S.timer'), null, onde);
+    assert.deepEqual(textos(app), ['antiga'], onde);
+    assert.deepEqual(copias(app), [], onde);
+    assert.equal(app.alarmes.timer, undefined, onde);
+    app.irPara('foco');
+    assert.match(app.$('#foco').innerHTML, /id="formFoco"/, onde);
+    comecarFoco(app);
+    assert.equal(app.ver('S.timer.fase'), 'foco', onde);
+  };
+  for (const timer of casos) {
+    const estado = backup({ tarefas: [tarefa('antiga', '2026-12-29')], ultimo: { som: 'nenhum' }, timer }), onde = JSON.stringify(timer);
+    conferir(await abrir({ agora: TERCA_10H, estado }), onde);
+    const app = await abrir({ agora: TERCA_10H });
+    app.irPara('ajustes');
+    await app.escolherArquivo('#impEstado', JSON.stringify(estado));
+    assert.deepEqual(app.alertas, [], onde);
+    conferir(app, onde);
+  }
 });
