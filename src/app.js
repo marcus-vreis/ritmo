@@ -92,6 +92,16 @@ function validarConfig(c) {
   c.eventos ??= [];
   return c;
 }
+// A cor entra no style dos elementos. Fora do formato, sai do config em memória e o contexto fica com a padrão.
+function descartarCores(c) {
+  const erros = [];
+  for (const [k, x] of Object.entries(c.contextos)) {
+    if (!x?.cor || (typeof x.cor === 'string' && /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(x.cor))) continue;
+    erros.push(`contextos.${k}.cor: "${x.cor}" não é uma cor em hexadecimal, como #3b82f6`);
+    x.cor = undefined;
+  }
+  return erros.slice(0, 4).join('; ');
+}
 const exemplo = async () => (await fetch('config.exemplo.json')).text();
 
 async function carregarConfig() {
@@ -99,7 +109,9 @@ async function carregarConfig() {
     let txt = await ponte.ler('config.json');
     if (!txt) { txt = await exemplo(); await ponte.salvar('config.json', txt) }
     txt = txt.replace(/^\uFEFF/, ''); // editores do Windows podem gravar UTF-8 com BOM, que o JSON.parse recusa
-    CONFIG = validarConfig(JSON.parse(txt)); avisar('config', '');
+    CONFIG = validarConfig(JSON.parse(txt));
+    const cores = descartarCores(CONFIG);
+    avisar('config', cores && `<b>Seu config.json tem um erro</b>, usando a cor padrão no lugar: ${esc(cores)}`);
   } catch (e) { // o Rust rejeita com texto, não com Error
     CONFIG = validarConfig(JSON.parse(await exemplo()));
     avisar('config', `<b>Seu config.json tem um erro</b>, usando o exemplo por enquanto: ${esc(e.message ?? e)}`);

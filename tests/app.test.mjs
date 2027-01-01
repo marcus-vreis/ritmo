@@ -743,3 +743,39 @@ test('contexto, rotina e preset com nome estranho continuam funcionando pelos bo
   comecarFoco(app);
   assert.equal(app.ver('S.timer.duracaoMs') / 60000, 25);
 });
+
+const configComCor = cor => configCom([ALMOCO], { contextos: { vida: { nome: 'Vida', cor } } });
+const corDoAlmoco = app => { app.irPara('hoje'); return app.$('#hoje').innerHTML.match(/class="ponto" style="background:([^"]*)"><\/span><\/span>/)[1] };
+
+test('cor em hexadecimal é usada como está, e sem cor vale a padrão', async () => {
+  for (const [cor, esperada] of [...['#3b82f6', '#3B82F6', '#abc', '#abcd', '#3b82f680'].map(c => [c, c]), ...[undefined, null, ''].map(c => [c, '#9ca3af'])]) {
+    const app = await abrir({ agora: TERCA_10H, config: configComCor(cor) });
+    assert.equal(app.$('#aviso').innerHTML, '', String(cor));
+    assert.equal(corDoAlmoco(app), esperada);
+  }
+});
+
+test('cor fora do formato cai na padrão com aviso, sem perder o resto do config nem mexer no arquivo', async () => {
+  for (const cor of [HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, true, {}, ['#3b82f6']]) {
+    const config = configComCor(cor);
+    const conferir = app => {
+      const { tags, valores } = lerHtml(app.$('#aviso').innerHTML);
+      assert.deepEqual(tags, ['div class', 'b', '/b', '/div'], config);
+      assert.match(valores.join(''), /Seu config\.json tem um erro, usando a cor padrão.*contextos\.vida\.cor/);
+      assert.ok(valores.join('').includes(String(cor)), config);
+      assert.equal(corDoAlmoco(app), '#9ca3af');
+      assert.deepEqual(app.ver('blocosDe(hoje()).map(x => x.titulo)'), ['Almoço']); // o config é o da pessoa, não o exemplo
+      assert.equal(app.arquivos['config.json'], config);
+    };
+    conferir(await abrir({ agora: TERCA_10H, config }));
+
+    const app = await abrir({ agora: TERCA_10H });
+    app.irPara('ajustes');
+    await app.escolherArquivo('#impConfig', config);
+    conferir(app);
+    app.arquivos['config.json'] = configComCor('#3b82f6');
+    await app.clicar('data-act="recarregar"');
+    assert.equal(app.$('#aviso').innerHTML, '');
+    assert.equal(corDoAlmoco(app), '#3b82f6');
+  }
+});
