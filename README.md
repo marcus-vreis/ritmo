@@ -51,7 +51,7 @@ Edite e use **Ajustes → Recarregar config**, ou **Ajustes → Importar config�
 
 | Chave | O que é |
 |---|---|
-| `contextos` | Áreas da vida, com `nome`, `cor` e, opcionalmente, `metaHoras` (foco por semana) ou `metaBlocos` (lazer por semana). |
+| `contextos` | Áreas da vida, com `nome`, `cor` (hexadecimal, como `#3b82f6`) e, opcionalmente, `metaHoras` (foco por semana) ou `metaBlocos` (lazer por semana). |
 | `rotinas` | Roteiros guiados: `nome`, `minimo` e `passos`. |
 | `habitos` | Rotinas que aparecem na grade da semana. |
 | `semana` | De `"0"` (domingo) a `"6"` (sábado): blocos `{ini, fim, titulo, ctx}` com `rotina`, `foco: true` ou `lazer: true`. |

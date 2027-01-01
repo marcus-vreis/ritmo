@@ -92,14 +92,31 @@ function validarConfig(c) {
   c.eventos ??= [];
   return c;
 }
+// A cor entra no style dos elementos. Fora do formato, sai do config em memória e o contexto fica com a padrão.
+function descartarCores(c) {
+  const erros = [];
+  for (const [k, x] of Object.entries(c.contextos)) {
+    if (!x?.cor || (typeof x.cor === 'string' && /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(x.cor))) continue;
+    erros.push(`contextos.${k}.cor: "${x.cor}" não é uma cor em hexadecimal, como #3b82f6`);
+    x.cor = undefined;
+  }
+  return erros.slice(0, 4).join('; ');
+}
 const exemplo = async () => (await fetch('config.exemplo.json')).text();
 
 async function carregarConfig() {
   try {
-    let txt = await ponte.ler('config.json');
-    if (!txt) { txt = await exemplo(); await ponte.salvar('config.json', txt) }
+    let txt = await ponte.ler('config.json'), aviso = '';
+    if (!txt) {
+      txt = await exemplo();
+      try { await ponte.salvar('config.json', txt) }
+      catch (e) { aviso = `<b>Não consegui criar o config.json de exemplo</b>, usando o padrão em memória: ${esc(e.message ?? e)}` }
+    }
     txt = txt.replace(/^\uFEFF/, ''); // editores do Windows podem gravar UTF-8 com BOM, que o JSON.parse recusa
-    CONFIG = validarConfig(JSON.parse(txt)); avisar('config', '');
+    CONFIG = validarConfig(JSON.parse(txt));
+    const cores = descartarCores(CONFIG);
+    if (cores) aviso = `<b>Seu config.json tem um erro</b>, usando a cor padrão no lugar: ${esc(cores)}`;
+    avisar('config', aviso);
   } catch (e) { // o Rust rejeita com texto, não com Error
     CONFIG = validarConfig(JSON.parse(await exemplo()));
     avisar('config', `<b>Seu config.json tem um erro</b>, usando o exemplo por enquanto: ${esc(e.message ?? e)}`);
@@ -120,7 +137,10 @@ function conferirItens(e) {
     // Numa lista, o que é marcado por nome some ao salvar. O checklist é marcado só pela posição.
     for (const c of ['habitos', 'campos', 'lazer']) exigir(ehObjeto(d[c]), `dias.${k}.${c}`, 'um objeto');
     exigir(ehObjeto(d.checklist) || Array.isArray(d.checklist), `dias.${k}.checklist`, 'um objeto');
+    for (const [r, v] of Object.entries(d.habitos)) exigir([null, 'completo', 'minimo'].includes(v), `dias.${k}.habitos.${r}`, '"completo" nem "minimo"');
     for (const [r, v] of Object.entries(d.campos)) exigir(typeof v === 'object', `dias.${k}.campos.${r}`, 'um objeto');
+    for (const [r, campos] of Object.entries(d.campos)) for (const [i, v] of Object.entries(campos ?? {}))
+      exigir(v === null || ['string', 'number'].includes(typeof v), `dias.${k}.campos.${r}.${i}`, 'um texto nem um número');
   }
   for (const lista of ['tarefas', 'sessoes', 'inbox', 'ciclosGpu'])
     e[lista]?.forEach((x, i) => exigir(x !== null, `${lista}[${i}]`, 'um objeto'));
@@ -175,7 +195,7 @@ async function carregarEstado() {
     if (erro === ERRO_NAO_UTF8) await preservarEstado(erro);
     else { // arquivo preso por outro programa, erro de disco: o conteúdo pode estar bom
       estadoTravado = true;
-      avisar('estado', `<b>Não consegui ler seu estado.json</b>, então nada será salvo por enquanto: ${esc(erro.message ?? erro)}`);
+      avisar('estado', `<b>Não consegui ler seu estado.json</b>, então nada será salvo por enquanto. Para tentar de novo, saia do app pelo ícone da bandeja e abra outra vez. Motivo: ${esc(erro.message ?? erro)}`);
     }
   }
   try { if (txt !== null) e = interpretarEstado(txt) }
@@ -228,7 +248,7 @@ function irPara(a) {
   render();
 }
 function render() { ({ hoje: renderHoje, foco: renderFoco, semana: renderSemana, fechamento: renderFechamento, sistema: renderSistema, ajustes: renderAjustes })[aba](); enviarMini() }
-const opcoesCtx = sel => Object.entries(CONFIG.contextos).map(([k, c]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
+const opcoesCtx = sel => Object.entries(CONFIG.contextos).map(([k, c]) => `<option value="${esc(k)}" ${k === sel ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
 const pilulaCtx = ctx => `<span class="pilula"><span class="ponto" style="background:${cor(ctx)}"></span>${esc(nomeCtx(ctx))}</span>`;
 
 /* ================= HOJE ================= */
@@ -246,8 +266,8 @@ function renderHoje() {
       const ini = minDe(atual.ini), fim = minDe(atual.fim), pct = Math.round((n - ini) / (fim - ini) * 100);
       hero = `<div class="agora"><div class="rotulo">agora</div><h3>${esc(atual.titulo)}</h3>
         <div class="linha">${pilulaCtx(atual.ctx)}<span class="muted peq">${atual.ini}–${atual.fim} · faltam ${fim - n} min</span>
-          ${atual.foco ? `<button class="btn peq pri" data-act="focarCtx" data-ctx="${atual.ctx}">Começar foco</button>` : ''}
-          ${atual.rotina ? `<button class="btn peq pri" data-act="abrirRotina" data-r="${atual.rotina}">Abrir roteiro</button>` : ''}</div>
+          ${atual.foco ? `<button class="btn peq pri" data-act="focarCtx" data-ctx="${esc(atual.ctx)}">Começar foco</button>` : ''}
+          ${atual.rotina ? `<button class="btn peq pri" data-act="abrirRotina" data-r="${esc(atual.rotina)}">Abrir roteiro</button>` : ''}</div>
         <div class="prog"><div style="width:${pct}%"></div></div>
         <div class="depois">${prox ? `Depois: <b>${prox.ini}</b> ${esc(prox.titulo)}` : 'Último bloco do dia.'}</div>
         ${atual.lazer && gpuOcupada() ? `<div class="aviso" style="margin:12px 0 0">${esc(textoGpuOcupada())}: jogar agora disputa a GPU com ele. Dá para mandar o próximo treino para a máquina Linux.</div>` : ''}</div>`;
@@ -261,9 +281,9 @@ function renderHoje() {
     let acoes = '';
     if (x.rotina) {
       const st = D.habitos[x.rotina];
-      acoes = `<button class="btn peq fantasma" data-act="abrirRotina" data-r="${x.rotina}">Abrir</button>
-        <span class="marca-hab"><button class="${st === 'completo' ? 'on-completo' : ''}" data-act="habito" data-r="${x.rotina}" data-v="completo" title="Feito">✓</button><button class="${st === 'minimo' ? 'on-minimo' : ''}" data-act="habito" data-r="${x.rotina}" data-v="minimo" title="Mínimo: ${esc(CONFIG.rotinas[x.rotina].minimo || '')}">½</button></span>`;
-    } else if (x.foco) acoes = `<button class="btn peq fantasma" data-act="focarCtx" data-ctx="${x.ctx}">Focar</button>`;
+      acoes = `<button class="btn peq fantasma" data-act="abrirRotina" data-r="${esc(x.rotina)}">Abrir</button>
+        <span class="marca-hab"><button class="${st === 'completo' ? 'on-completo' : ''}" data-act="habito" data-r="${esc(x.rotina)}" data-v="completo" title="Feito">✓</button><button class="${st === 'minimo' ? 'on-minimo' : ''}" data-act="habito" data-r="${esc(x.rotina)}" data-v="minimo" title="Mínimo: ${esc(CONFIG.rotinas[x.rotina].minimo || '')}">½</button></span>`;
+    } else if (x.foco) acoes = `<button class="btn peq fantasma" data-act="focarCtx" data-ctx="${esc(x.ctx)}">Focar</button>`;
     else if (x.lazer) acoes = `<button class="btn peq ${D.lazer[x.chave] ? '' : 'fantasma'}" data-act="lazer" data-i="${esc(x.chave)}">${D.lazer[x.chave] ? 'aconteceu ✓' : 'aconteceu?'}</button>`;
     return `<div class="bloco ${passado ? 'passado' : ''} ${agora ? 'agora-b' : ''}">
       <span class="hora">${x.ini} – ${x.fim}</span>
@@ -276,13 +296,13 @@ function renderHoje() {
   const lista = tarefas.map(t => {
     const decidir = t.migracoes >= 3 && !t.feito;
     return `<div class="tarefa ${t.feito ? 'feito' : ''}">
-      <button class="caixa ${t.feito ? 'on' : ''}" data-act="feito" data-id="${t.id}" aria-label="feito"></button>
-      <button class="estrela ${t.top ? 'on' : ''}" data-act="top" data-id="${t.id}" title="Prioridade do dia">★</button>
+      <button class="caixa ${t.feito ? 'on' : ''}" data-act="feito" data-id="${esc(t.id)}" aria-label="feito"></button>
+      <button class="estrela ${t.top ? 'on' : ''}" data-act="top" data-id="${esc(t.id)}" title="Prioridade do dia">★</button>
       <div class="txt">${esc(t.texto)} <span class="ponto" style="background:${cor(t.ctx)};width:7px;height:7px;margin-left:2px"></span>
-        ${decidir ? `<div><span class="adiada">Adiada ${t.migracoes}×. Decida:</span><div class="decidir">
-          <button class="btn peq" data-act="focarTarefa" data-id="${t.id}">Focar agora</button><button class="btn peq" data-act="quebrar" data-id="${t.id}">Quebrar</button><button class="btn peq" data-act="descartar" data-id="${t.id}">Descartar</button></div></div>`
-        : t.migracoes ? `<span class="muted peq">· adiada ${t.migracoes}×</span>` : ''}</div>
-      ${decidir || t.feito ? '' : `<button class="btn peq fantasma" data-act="focarTarefa" data-id="${t.id}" title="Focar nesta tarefa">▶</button>`}
+        ${decidir ? `<div><span class="adiada">Adiada ${esc(t.migracoes)}×. Decida:</span><div class="decidir">
+          <button class="btn peq" data-act="focarTarefa" data-id="${esc(t.id)}">Focar agora</button><button class="btn peq" data-act="quebrar" data-id="${esc(t.id)}">Quebrar</button><button class="btn peq" data-act="descartar" data-id="${esc(t.id)}">Descartar</button></div></div>`
+        : t.migracoes ? `<span class="muted peq">· adiada ${esc(t.migracoes)}×</span>` : ''}</div>
+      ${decidir || t.feito ? '' : `<button class="btn peq fantasma" data-act="focarTarefa" data-id="${esc(t.id)}" title="Focar nesta tarefa">▶</button>`}
     </div>`;
   }).join('') || '<div class="vazio">Nada por aqui. O que faz o dia valer?</div>';
 
@@ -415,7 +435,7 @@ function renderFoco() {
   const minHoje = sess.reduce((a, s) => a + s.minutos, 0);
   let palco;
   if (!T) {
-    const seg = (nome, ops, sel) => `<div class="segmentos" data-seg="${nome}">${ops.map(([v, l]) => `<button type="button" data-v="${v}" class="${v === sel ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    const seg = (nome, ops, sel) => `<div class="segmentos" data-seg="${nome}">${ops.map(([v, l]) => `<button type="button" data-v="${esc(v)}" class="${v === sel ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>`;
     palco = `<div class="cartao"><h2>Novo bloco</h2>
       <form id="formFoco">
         <label class="rot">Tarefa (uma só)</label>
@@ -442,7 +462,7 @@ function renderFoco() {
     </div></div>`;
   } else {
     palco = `<div class="cartao"><div class="foco-palco">
-      <div class="anel ${T.fase}"><svg viewBox="0 0 300 300"><circle class="fundo" cx="150" cy="150" r="140"/><circle class="frente" data-vivo="anel" cx="150" cy="150" r="140" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC * (1 - restante() / T.duracaoMs)}"/></svg>
+      <div class="anel ${esc(T.fase)}"><svg viewBox="0 0 300 300"><circle class="fundo" cx="150" cy="150" r="140"/><circle class="frente" data-vivo="anel" cx="150" cy="150" r="140" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC * (1 - restante() / T.duracaoMs)}"/></svg>
         <div class="centro"><div class="tempo-g" data-vivo="timer">${mmss(restante())}</div><div class="fase">${T.fase === 'foco' ? 'foco' : 'pausa'}${T.pausado ? ' · pausado' : ''}</div></div></div>
       ${T.fase === 'foco' ? `<div class="intencao"><b>${esc(T.tarefa)}</b><span>1º passo: ${esc(T.passo)}</span></div>` : '<div class="intencao"><span>Levante, beba água, olhe para longe.</span></div>'}
       <div class="linha">${T.fase === 'foco' ? `<button class="btn" data-act="pausar">${T.pausado ? 'Retomar' : 'Pausar'}</button>` : ''}
@@ -486,7 +506,7 @@ function renderSemana() {
     let pts = 0;
     const cels = dias7.map(k => {
       const st = S.dias[k]?.habitos[r]; if (st) pts++;
-      return `<td><span class="cel ${st || (k > h ? 'futuro' : '')} ${k === h ? 'hoje' : ''}" title="${st || ''}"></span></td>`;
+      return `<td><span class="cel ${esc(st) || (k > h ? 'futuro' : '')} ${k === h ? 'hoje' : ''}" title="${esc(st)}"></span></td>`;
     }).join('');
     return `<tr><td>${esc(CONFIG.rotinas[r].nome)}</td>${cels}<td class="muted"><b style="color:var(--ink)">${pts}</b>/7</td></tr>`;
   }).join('');
@@ -497,7 +517,7 @@ function renderSemana() {
   const medida = (ctx, rotulo, v, meta, fmt) => `<div class="medida"><div class="topo"><span class="ponto" style="background:${cor(ctx)}"></span>${rotulo}<b>${fmt}</b></div>
     <div class="barra"><div style="width:${meta ? Math.min(100, v / meta * 100) : 0}%;background:${cor(ctx)}"></div></div></div>`;
   const metas = Object.entries(CONFIG.contextos).filter(([, c]) => c.metaHoras)
-    .map(([k, c]) => medida(k, `${esc(c.nome)}, foco registrado`, horas[k] || 0, c.metaHoras, `${(horas[k] || 0).toFixed(1)} / ${c.metaHoras} h`)).join('');
+    .map(([k, c]) => medida(k, `${esc(c.nome)}, foco registrado`, horas[k] || 0, c.metaHoras, `${(horas[k] || 0).toFixed(1)} / ${esc(c.metaHoras)} h`)).join('');
   const outros = Object.entries(horas).filter(([k]) => !CONFIG.contextos[k]?.metaHoras)
     .map(([k, v]) => `<div class="linha peq muted" style="margin-bottom:4px"><span class="ponto" style="background:${cor(k)}"></span>${esc(nomeCtx(k))}: ${v.toFixed(1)} h de foco</div>`).join('');
   const ctxLazer = Object.keys(CONFIG.contextos).find(k => CONFIG.contextos[k].metaBlocos);
@@ -507,7 +527,7 @@ function renderSemana() {
       <table class="habitos"><tr><th></th>${dias7.map(k => `<th>${DIAS[dataDe(k).getDay()].slice(0, 3)}</th>`).join('')}<th></th></tr>${linhas}</table>
       <p class="peq muted" style="margin-bottom:0">Meio círculo é o mínimo, e conta. A soma é x de 7, não sequência: um dia ruim não zera nada.</p></div>
     <div><div class="cartao"><h2>Equilíbrio</h2>${metas}
-      ${ctxLazer ? medida(ctxLazer, 'Lazer que aconteceu', lazerFeito, metaL, `${lazerFeito} / ${metaL}`) + `<p class="peq muted" style="margin-top:-6px">De ${lazerPlan} blocos planejados. Lazer abaixo da meta também é alerta.</p>` : ''}
+      ${ctxLazer ? medida(ctxLazer, 'Lazer que aconteceu', lazerFeito, metaL, `${lazerFeito} / ${esc(metaL)}`) + `<p class="peq muted" style="margin-top:-6px">De ${lazerPlan} blocos planejados. Lazer abaixo da meta também é alerta.</p>` : ''}
       ${outros}${gpuSemana(seg, somaDias(dias7[6], 1))}</div></div></div>`;
 }
 
@@ -523,14 +543,14 @@ function renderFechamento() {
     <div class="grade"><div>
       ${CONFIG.checklistNoite.length ? `<div class="cartao"><h2>Checklist da noite</h2>${CONFIG.checklistNoite.map((c, i) => `<div class="tarefa"><button class="caixa ${D.checklist[i] ? 'on' : ''}" data-act="check" data-i="${i}"></button><div class="txt">${esc(c)}</div></div>`).join('')}</div>` : ''}
       ${rotExame ? `<div class="cartao"><h2>${esc(CONFIG.rotinas[rotExame].nome)} ${st ? `<span class="extra" style="color:${st === 'completo' ? 'var(--ok)' : 'var(--meio)'}">${st === 'completo' ? 'feito' : 'mínimo'}</span>` : ''}</h2>
-        <div class="linha"><button class="btn pri" data-act="abrirRotina" data-r="${rotExame}">Começar</button><button class="btn" data-act="habito" data-r="${rotExame}" data-v="minimo">Só o mínimo hoje</button></div>
+        <div class="linha"><button class="btn pri" data-act="abrirRotina" data-r="${esc(rotExame)}">Começar</button><button class="btn" data-act="habito" data-r="${esc(rotExame)}" data-v="minimo">Só o mínimo hoje</button></div>
         <p class="peq muted" style="margin-bottom:0">As respostas ficam só neste computador.</p></div>` : ''}
       <div class="cartao"><h2>Três prioridades de amanhã</h2>
         <form id="formTop">${[0, 1, 2].map(i => `<input id="top${i}" style="margin-bottom:8px" value="${esc(topAm[i]?.texto || '')}" placeholder="Prioridade ${i + 1}">`).join('')}
         <button class="btn pri" style="margin-top:6px">Fechar o dia</button></form></div>
     </div><div>
       <div class="cartao"><h2>Pendências de hoje <span class="extra muted">${pend.length}</span></h2>
-        ${pend.map(t => `<div class="tarefa"><span class="ponto" style="background:${cor(t.ctx)}"></span><div class="txt">${esc(t.texto)}${t.migracoes ? ` <span class="peq muted">· adiada ${t.migracoes}×</span>` : ''}</div><button class="btn peq fantasma" data-act="descartar" data-id="${t.id}">descartar</button></div>`).join('') || '<div class="vazio">Nada pendente.</div>'}
+        ${pend.map(t => `<div class="tarefa"><span class="ponto" style="background:${cor(t.ctx)}"></span><div class="txt">${esc(t.texto)}${t.migracoes ? ` <span class="peq muted">· adiada ${esc(t.migracoes)}×</span>` : ''}</div><button class="btn peq fantasma" data-act="descartar" data-id="${esc(t.id)}">descartar</button></div>`).join('') || '<div class="vazio">Nada pendente.</div>'}
         ${pend.length ? '<p class="peq muted" style="margin-bottom:0">O que você não descartar passa sozinho para amanhã.</p>' : ''}</div>
       <div class="cartao"><h2>Anotado durante o foco <span class="extra muted">${S.inbox.length}</span></h2>
         ${S.inbox.map((x, i) => `<div class="tarefa"><div class="txt">${esc(x.texto)}</div><button class="btn peq" data-act="inboxTarefa" data-i="${i}">→ amanhã</button><button class="btn peq fantasma" data-act="inboxDel" data-i="${i}">apagar</button></div>`).join('') || '<div class="vazio">Vazio.</div>'}</div>
@@ -688,6 +708,7 @@ function renderAjustes() {
 
 /* ================= ROTINAS GUIADAS ================= */
 let M = null; // { r, k, i, fimTs }
+const contado = v => Number.isFinite(v) ? v : 0; // o passo pode ter sido de texto antes de o config mudar
 const passosDe = r => CONFIG.rotinas[r].passos || []; // uma rotina pode ser só um hábito, sem roteiro
 function abrirRotina(r, k) { M = { r, k, i: 0, fimTs: null }; renderModal(); $('#fundoModal').classList.add('ativo') }
 function fecharModal() { M = null; $('#fundoModal').classList.remove('ativo'); render() }
@@ -697,11 +718,11 @@ function renderModal() {
   let c = '';
   if (p.t === 'texto') c = `${p.titulo ? `<h4>${esc(p.titulo)}</h4>` : ''}<div class="texto-passo">${esc(p.corpo)}</div>`;
   if (p.t === 'timer') c = `<h4>${esc(p.titulo || 'Tempo')}</h4>${p.dica ? `<div class="texto-passo" style="font-size:15px">${esc(p.dica)}</div>` : ''}
-    <div class="tempo-modal" id="mTimer">${M.fimTs ? mmss(M.fimTs - Date.now()) : `${pad(p.min)}:00`}</div>
-    <div class="linha" style="justify-content:center">${M.fimTs ? '' : `<button class="btn" data-m="timer">Iniciar ${p.min} min</button>`}</div>`;
+    <div class="tempo-modal" id="mTimer">${M.fimTs ? mmss(M.fimTs - Date.now()) : `${esc(pad(p.min))}:00`}</div>
+    <div class="linha" style="justify-content:center">${M.fimTs ? '' : `<button class="btn" data-m="timer">Iniciar ${esc(p.min)} min</button>`}</div>`;
   if (p.t === 'campo') c = `<label class="rot" style="font-size:15px;color:var(--ink)">${esc(p.rotulo)}</label><textarea id="mCampo">${esc(campos[M.i] || '')}</textarea>`;
   if (p.t === 'lista_do_dia') { const nome = p.porDia[dataDe(M.k).getDay()]; c = `<h4>${esc(p.titulo || '')} ${esc(nome)}</h4><div class="texto-passo">${(p.listas[nome] || []).map((x, i) => `${i + 1}. ${esc(x)}`).join('\n')}</div>` }
-  if (p.t === 'contador') { const n = campos[M.i] || 0; c = `<h4>${esc(p.rotulo)}: ${n} de ${p.alvo}</h4><div class="contas">${[...Array(p.alvo)].map((_, i) => `<span class="conta ${i < n ? 'on' : ''}"></span>`).join('')}</div><div class="linha"><button class="btn" data-m="mais">+1</button><button class="btn fantasma" data-m="menos">−1</button></div>` }
+  if (p.t === 'contador') { const n = contado(campos[M.i]); c = `<h4>${esc(p.rotulo)}: ${n} de ${esc(p.alvo)}</h4><div class="contas">${[...Array(p.alvo)].map((_, i) => `<span class="conta ${i < n ? 'on' : ''}"></span>`).join('')}</div><div class="linha"><button class="btn" data-m="mais">+1</button><button class="btn fantasma" data-m="menos">−1</button></div>` }
   if (p.t === 'copiar') c = `<h4>Pronto</h4><p class="muted">Copie e leve para onde precisar.</p><button class="btn" data-m="copiar">Copiar como texto</button>`;
   $('#modal').innerHTML = `<div class="topo-modal"><h3>${esc(R.nome)}</h3><button class="btn peq fantasma" data-m="fechar">✕</button></div>
     <div class="passos">${passos.map((_, i) => `<span class="${i <= M.i ? 'on' : ''}"></span>`).join('')}</div>
@@ -729,7 +750,7 @@ $('#modal').addEventListener('click', e => {
   if (a === 'prox') { M.i++; M.fimTs = null }
   if (a === 'ant') { M.i--; M.fimTs = null }
   if (a === 'timer') { M.fimTs = Date.now() + passos[M.i].min * 60000; sino('inicio') }
-  if (a === 'mais' || a === 'menos') { const cc = D.campos[M.r]; cc[M.i] = Math.max(0, Math.min(passos[M.i].alvo, (cc[M.i] || 0) + (a === 'mais' ? 1 : -1))); salvar() }
+  if (a === 'mais' || a === 'menos') { const cc = D.campos[M.r]; cc[M.i] = Math.max(0, Math.min(passos[M.i].alvo, contado(cc[M.i]) + (a === 'mais' ? 1 : -1))); salvar() }
   if (a === 'copiar') {
     const txt = passos.map((p, i) => p.t === 'campo' ? `## ${p.rotulo}\n${D.campos[M.r][i] || ''}` : '').filter(Boolean).join('\n\n');
     navigator.clipboard.writeText(txt).then(() => toast('Copiado.'), () => prompt('Copie:', txt));
@@ -737,7 +758,7 @@ $('#modal').addEventListener('click', e => {
   if (a === 'completo' || a === 'minimo') {
     let v = a;
     // Rotina com contador: completa só se bateu o alvo.
-    passos.forEach((p, i) => { if (p.t === 'contador' && v === 'completo' && (D.campos[M.r][i] || 0) < p.alvo) v = 'minimo' });
+    passos.forEach((p, i) => { if (p.t === 'contador' && v === 'completo' && contado(D.campos[M.r][i]) < p.alvo) v = 'minimo' });
     D.habitos[M.r] = v; salvar(); agendarAncora(); return fecharModal();
   }
   renderModal();

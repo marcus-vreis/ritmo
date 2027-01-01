@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { abrir, configCom, EXEMPLO } from './arnes.mjs';
+import { abrir, configCom, EXEMPLO, lerHtml } from './arnes.mjs';
 
 const TERCA_10H = '2026-12-29T10:00:00';
 const SEM_SOM = { ultimo: { som: 'nenhum' } };
@@ -252,6 +252,7 @@ test('falha ao ler o estado.json não é tratada como arquivo corrompido, mesmo 
   const aviso = app.$('#aviso').innerHTML;
   assert.match(aviso, /Não consegui ler seu estado\.json.*nada será salvo.*\(os error 32\)/);
   assert.doesNotMatch(aviso, /tem um erro|começando do zero/);
+  assert.match(aviso, /Para tentar de novo, saia do app pelo ícone da bandeja e abra outra vez/); // fechar a janela só esconde
   assert.deepEqual(copias(app), []);
 
   anotar(app, 'nova');
@@ -373,6 +374,8 @@ const QUEBRAM = [
   ...['habitos', 'campos', 'lazer', 'checklist'].flatMap(campo => [undefined, null, 5, 'x'].map(v => [diaCom({ [campo]: v }), `"dias.2026-12-29.${campo}" não é um objeto`])),
   ...['habitos', 'campos', 'lazer'].map(campo => [diaCom({ [campo]: [] }), `"dias.2026-12-29.${campo}" não é um objeto`]),
   ...[5, 'x', ''].map(v => [diaCom({ campos: { revisao: v } }), '"dias.2026-12-29.campos.revisao" não é um objeto']),
+  ...[{}, [], true].map(v => [diaCom({ campos: { revisao: { 0: 'texto', 1: 2, 2: v } } }), '"dias.2026-12-29.campos.revisao.2" não é um texto nem um número']),
+  ...['outro', '', 5, true, {}, ['completo']].map(v => [diaCom({ habitos: { leitura: 'minimo', revisao: v } }), '"dias.2026-12-29.habitos.revisao" não é "completo" nem "minimo"']),
   [{ sessoes: [SESSAO, null] }, '"sessoes[1]" não é um objeto'],
   ...[undefined, '25', 'x', {}].map(v => [{ sessoes: [{ ...SESSAO, minutos: v }] }, '"sessoes[0].minutos" não é um número']),
   [{ tarefas: [null] }, '"tarefas[0]" não é um objeto'],
@@ -418,7 +421,7 @@ test('o que é estranho mas não quebra continua aceito', async () => {
   const REGISTRO = { ...FOCO_ATE_10H25, fase: 'registro' };
   const casos = [
     { dias: { '2026-12-29': null } }, // dia() recria
-    diaCom({ checklist: [true], campos: { revisao: ['texto'], leitura: null }, habitos: { revisao: 'outro' } }),
+    diaCom({ checklist: [true], campos: { revisao: ['texto'], leitura: null }, habitos: { revisao: null, leitura: 'minimo' } }),
     { dias: { '2026-12-29': sem(DIA, 'fechado') } },
     { sessoes: [{}, 5, sem(SESSAO, 'dia'), sem(sem(SESSAO, 'tarefa'), 'resultado')] },
     { sessoes: [{ ...SESSAO, minutos: null }, SESSAO] }, // um NaN antigo é salvo como null
@@ -626,4 +629,277 @@ test('eventos de lazer e blocos da semana nas mesmas posições não se confunde
     assert.deepEqual(todos.filter(t => /✓$/.test(botaoLazer(app, t))), [marcado]);
     assert.equal(lazerDaSemana(app), '1');
   }
+});
+
+// Fecha atributo com qualquer aspa, abre um elemento e traz uma entidade que tem de aparecer como foi escrita.
+const HOSTIL = `"'><i data-x=1>&lt;b`;
+const INOFENSIVO = 'inofensivo';
+/** Com o valor hostil, o HTML tem as mesmas tags e atributos que com um inofensivo, e o valor aparece literal. */
+async function naoViraMarcacao(montar) {
+  const bom = lerHtml(await montar(INOFENSIVO)), hostil = lerHtml(await montar(HOSTIL));
+  assert.ok(bom.valores.some(v => v.includes(INOFENSIVO)), 'o valor não chegou à tela');
+  assert.deepEqual(hostil.tags, bom.tags);
+  assert.deepEqual(hostil.valores, bom.valores.map(v => v.replaceAll(INOFENSIVO, () => HOSTIL)));
+}
+/** HTML de cada aba, na ordem pedida. */
+const telas = (app, ...abas) => abas.map(aba => { app.irPara(aba); return app.$('#' + aba).innerHTML }).join('');
+
+test('id de tarefa não vira marcação, e os botões continuam achando a tarefa', async () => {
+  const abrirCom = id => abrir({ agora: TERCA_10H, config: configCom([]), estado: { tarefas: [
+    tarefa('nova', '2026-12-29', { id: `${id}-a` }), tarefa('adiada', '2026-12-29', { id: `${id}-b`, migracoes: 3 }),
+  ] } });
+  await naoViraMarcacao(async id => telas(await abrirCom(id), 'hoje', 'fechamento'));
+
+  const app = await abrirCom(HOSTIL);
+  const botoes = app.$('#hoje').innerHTML.match(/<button class="caixa[^>]*data-act="feito"[^>]*>/g);
+  await app.clicar(botoes[1]);
+  assert.deepEqual(app.ver('S.tarefas.map(t => t.feito)'), [false, true]);
+});
+
+test('contagem de adiamentos que a migração transforma em texto não vira marcação', async () => {
+  // Com o dia numa lista a tarefa não é conferida na carga, mas a comparação de datas a traz para hoje.
+  await naoViraMarcacao(async migracoes => telas(await abrir({
+    agora: TERCA_10H, config: configCom([]), estado: { tarefas: [tarefa('antiga', ['2026-12-01'], { migracoes })] },
+  }), 'hoje', 'fechamento'));
+});
+
+test('estado de hábito estranho que chegue à memória não vira marcação na Semana', async () => {
+  await naoViraMarcacao(async valor => {
+    const app = await abrir({ agora: TERCA_10H, config: configCom([REVISAO], { habitos: ['revisao'] }), estado: diaCom({}) });
+    app.ver(`S.dias['2026-12-29'].habitos.revisao = ${JSON.stringify(valor)}`);
+    return telas(app, 'hoje', 'semana');
+  });
+});
+
+test('texto guardado onde hoje há um contador conta como zero e não vira marcação', async () => {
+  // Acontece sem ninguém mexer no estado: basta trocar a ordem dos passos no config.
+  const config = configCom([], { rotinas: { oracao: { nome: 'Oração', passos: [{ t: 'contador', rotulo: 'Contas', alvo: 3 }] } } });
+  const abrirCom = async valor => {
+    const app = await abrir({ agora: TERCA_10H, config, estado: diaCom({ campos: { oracao: { 0: valor } } }) });
+    assert.equal(app.$('#aviso').innerHTML, '');
+    await app.clicar('data-act="abrirRotina" data-r="oracao"');
+    return app;
+  };
+  const zero = (await abrirCom(0)).$('#modal').innerHTML;
+  assert.match(zero, /Contas: 0 de 3/);
+  for (const valor of [HOSTIL, 'texto', '5', '', null]) {
+    const app = await abrirCom(valor);
+    assert.equal(app.$('#modal').innerHTML, zero, String(valor));
+    app.clicarModal('mais');
+    assert.match(app.$('#modal').innerHTML, /Contas: 1 de 3/, String(valor));
+    const outro = await abrirCom(valor);
+    outro.clicarModal('completo');
+    assert.equal(outro.ver('dia(hoje()).habitos.oracao'), 'minimo', String(valor));
+  }
+  const cheio = await abrirCom(2);
+  cheio.clicarModal('mais');
+  assert.match(cheio.$('#modal').innerHTML, /Contas: 3 de 3/);
+  cheio.clicarModal('completo');
+  assert.equal(cheio.ver('dia(hoje()).habitos.oracao'), 'completo');
+});
+
+test('fase desconhecida do timer não vira marcação no Foco', async () => {
+  // Pausado, ou com o fim no futuro, o timer de fase estranha não é descartado pelo primeiro tique.
+  for (const extra of [{ pausado: true, restante: 60000 }, { pausado: false }])
+    await naoViraMarcacao(async fase => telas(await abrir({ agora: TERCA_10H, estado: { timer: { ...FOCO_ATE_10H25, ...extra, fase } } }), 'foco', 'hoje'));
+});
+
+// Config em que toda chave e todo valor que aparece na tela traz `v`. O que é conta (metas, alvo, minutos) também.
+const configCheio = v => configCom([], {
+  contextos: { [`${v}-ctx`]: { nome: `${v}-nome`, metaHoras: `${v}-horas` }, [`${v}-lazer`]: { nome: 'Lazer', metaBlocos: `${v}-blocos` } },
+  rotinas: { [`${v}-rot`]: { nome: `${v}-rotina`, minimo: `${v}-minimo`, passos: [
+    { t: 'timer', titulo: `${v}-timer`, dica: `${v}-dica`, min: `${v}-min` },
+    { t: 'contador', rotulo: `${v}-contador`, alvo: `${v}-alvo` },
+  ] } },
+  habitos: [`${v}-rot`], fechamento: { rotina: `${v}-rot` }, checklistNoite: [`${v}-check`],
+  presets: { [`${v}-preset`]: [25, 5, 15] },
+  semana: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, [
+    { ini: '09:00', fim: '11:00', titulo: `${v}-foco`, ctx: `${v}-ctx`, foco: true },
+    { ini: '12:00', fim: '13:00', titulo: `${v}-roteiro`, ctx: `${v}-ctx`, rotina: `${v}-rot` },
+    { ini: '14:00', fim: '15:00', titulo: `${v}-livre`, ctx: `${v}-lazer`, lazer: true },
+  ]])),
+});
+
+test('chaves, rótulos e números do config não viram marcação', async () => {
+  for (const agora of [TERCA_10H, '2026-12-29T12:30:00', '2026-12-29T13:30:00'])
+    await naoViraMarcacao(async v => {
+      const app = await abrir({ agora, config: configCheio(v), estado: { sessoes: [{ ...SESSAO, ctx: `${v}-ctx` }] } });
+      assert.equal(app.$('#aviso').innerHTML, '');
+      let html = telas(app, 'hoje', 'foco', 'semana', 'fechamento');
+      await app.clicar(app.$('#fechamento').innerHTML.match(/<button[^>]*data-act="abrirRotina"[^>]*>/)[0]);
+      html += app.$('#modal').innerHTML;
+      app.clicarModal('prox');
+      return html + app.$('#modal').innerHTML;
+    });
+});
+
+test('contexto, rotina e preset com nome estranho continuam funcionando pelos botões', async () => {
+  const app = await abrir({ agora: TERCA_10H, estado: SEM_SOM, config: configCheio(HOSTIL) });
+  const botao = (act, v = '') => app.$('#hoje').innerHTML.match(new RegExp(`<button[^>]*data-act="${act}"[^>]*${v}[^>]*>`))[0];
+  await app.clicar(botao('habito', 'data-v="completo"'));
+  assert.equal(app.ver('dia(hoje()).habitos')[`${HOSTIL}-rot`], 'completo');
+  await app.clicar(botao('focarCtx'));
+  assert.equal(app.ver('S.ultimo.ctx'), `${HOSTIL}-ctx`);
+  assert.equal(app.ver('formFoco.preset'), `${HOSTIL}-preset`);
+  comecarFoco(app);
+  assert.equal(app.ver('S.timer.duracaoMs') / 60000, 25);
+});
+
+const configComCor = cor => configCom([ALMOCO], { contextos: { vida: { nome: 'Vida', cor } } });
+const corDoAlmoco = app => { app.irPara('hoje'); return app.$('#hoje').innerHTML.match(/class="ponto" style="background:([^"]*)"><\/span><\/span>/)[1] };
+
+test('cor em hexadecimal é usada como está, e sem cor vale a padrão', async () => {
+  for (const [cor, esperada] of [...['#3b82f6', '#3B82F6', '#abc', '#abcd', '#3b82f680'].map(c => [c, c]), ...[undefined, null, ''].map(c => [c, '#9ca3af'])]) {
+    const app = await abrir({ agora: TERCA_10H, config: configComCor(cor) });
+    assert.equal(app.$('#aviso').innerHTML, '', String(cor));
+    assert.equal(corDoAlmoco(app), esperada);
+  }
+});
+
+test('cor fora do formato cai na padrão com aviso, sem perder o resto do config nem mexer no arquivo', async () => {
+  for (const cor of [HOSTIL, '#abc;position:fixed', 'url(//exemplo.test/x)', 'red', 'rgb(1,2,3)', '3b82f6', '#12', '#12345', '#abcdeg', '#3b82f6\n', 5, true, {}, ['#3b82f6']]) {
+    const config = configComCor(cor);
+    const conferir = app => {
+      const { tags, valores } = lerHtml(app.$('#aviso').innerHTML);
+      assert.deepEqual(tags, ['div class', 'b', '/b', '/div'], config);
+      assert.match(valores.join(''), /Seu config\.json tem um erro, usando a cor padrão.*contextos\.vida\.cor/);
+      assert.ok(valores.join('').includes(String(cor)), config);
+      assert.equal(corDoAlmoco(app), '#9ca3af');
+      assert.deepEqual(app.ver('blocosDe(hoje()).map(x => x.titulo)'), ['Almoço']); // o config é o da pessoa, não o exemplo
+      assert.equal(app.arquivos['config.json'], config);
+    };
+    conferir(await abrir({ agora: TERCA_10H, config }));
+
+    const app = await abrir({ agora: TERCA_10H });
+    app.irPara('ajustes');
+    await app.escolherArquivo('#impConfig', config);
+    conferir(app);
+    app.arquivos['config.json'] = configComCor('#3b82f6');
+    await app.clicar('data-act="recarregar"');
+    assert.equal(app.$('#aviso').innerHTML, '');
+    assert.equal(corDoAlmoco(app), '#3b82f6');
+  }
+});
+
+test('sem conseguir criar o config de exemplo na primeira execução, o aviso não fala em erro no arquivo', async () => {
+  let cheio = true;
+  const app = await abrir({ agora: TERCA_10H, config: null, recusar: nome => nome === 'config.json' && cheio });
+  const aviso = app.$('#aviso').innerHTML;
+  assert.match(aviso, /Não consegui criar o config\.json de exemplo.*usando o padrão em memória.*disco cheio/);
+  assert.doesNotMatch(aviso, /tem um erro/);
+  assert.equal(app.ver('blocoAtual().atual.titulo'), 'Trabalho profundo');
+  assert.equal(app.arquivos['config.json'], null);
+
+  cheio = false;
+  await app.clicar('data-act="recarregar"');
+  assert.equal(app.$('#aviso').innerHTML, '');
+  assert.equal(app.arquivos['config.json'], EXEMPLO);
+});
+
+/** Abre o app com um valor de `m(nome)` em cada campo de texto livre do config, do estado e do monitor,
+    passa por todas as telas e devolve o HTML de cada uma. */
+async function percorrer(m, agora, timer) {
+  const rotina = {
+    nome: m('rotina.nome'), minimo: m('rotina.minimo'), passos: [
+      { t: 'texto', titulo: m('texto.titulo'), corpo: m('texto.corpo') },
+      { t: 'timer', titulo: m('timer.titulo'), dica: m('timer.dica'), min: m('timer.min') },
+      { t: 'campo', rotulo: m('campo.rotulo'), tarefaEmDias: 1, prefixoTarefa: m('campo.prefixo'), ctxTarefa: m('campo.ctx') },
+      { t: 'contador', rotulo: m('contador.rotulo'), alvo: m('contador.alvo') },
+      { t: 'lista_do_dia', titulo: m('lista.titulo'), porDia: Array(7).fill(m('lista.nome')), listas: { [m('lista.nome')]: [m('lista.item')] } },
+      { t: 'copiar', titulo: m('copiar.titulo') },
+      { t: m('passo.t') },
+    ],
+  };
+  const config = configCom([
+    { ini: '09:00', fim: '11:00', titulo: m('foco.titulo'), ctx: m('ctx'), foco: true },
+    { ini: '12:00', fim: '13:00', titulo: m('roteiro.titulo'), ctx: m('ctx'), rotina: m('rotina') },
+    { ini: '14:00', fim: '15:00', titulo: m('lazer.titulo'), ctx: m('ctxLazer'), lazer: true },
+  ], {
+    contextos: {
+      [m('ctx')]: { nome: m('ctx.nome'), cor: m('ctx.cor'), metaHoras: m('ctx.metaHoras') },
+      [m('ctxLazer')]: { nome: m('ctxLazer.nome'), metaBlocos: m('ctxLazer.metaBlocos') },
+    },
+    rotinas: { [m('rotina')]: rotina }, habitos: [m('rotina')], fechamento: { rotina: m('rotina') },
+    presets: { [m('preset')]: [25, 5] }, checklistNoite: [m('checklist')],
+    eventos: [{ data: '2026-12-29', ini: '16:00', fim: '17:00', titulo: m('evento.titulo'), ctx: m('ctxLazer'), lazer: true }],
+  });
+  const estado = backup({
+    tarefas: [
+      tarefa(m('tarefa.texto'), '2026-12-29', { id: m('tarefa.id'), ctx: m('tarefa.ctx') }),
+      tarefa(m('adiada.texto'), '2026-12-29', { id: m('adiada.id'), migracoes: 3 }),
+      tarefa(m('migrada.texto'), ['2026-12-01'], { id: m('migrada.id'), migracoes: m('migrada.migracoes') }),
+      tarefa(m('amanha.texto'), '2026-12-30', { top: true }),
+    ],
+    sessoes: [{ ...SESSAO, ctx: m('sessao.ctx'), tarefa: m('sessao.tarefa'), passo: m('sessao.passo'), resultado: m('sessao.resultado') }],
+    inbox: [{ texto: m('inbox.texto'), ts: m('inbox.ts') }],
+    youtube: [m('youtube'), 'aB3_-x9ZkQ0'],
+    ultimo: { tarefa: m('ultimo.tarefa'), passo: m('ultimo.passo'), ctx: m('ultimo.ctx'), preset: m('ultimo.preset'), som: 'youtube' },
+    ciclosGpu: [{ ...CICLO, processos: [m('ciclo.processo')] }],
+    dias: {
+      [m('dias.chave')]: DIA,
+      '2026-12-29': {
+        habitos: { [m('rotina')]: 'minimo' }, lazer: { [m('lazer.chave')]: m('lazer.valor') }, checklist: [m('checklist.valor')], fechado: m('fechado'),
+        campos: { [m('rotina')]: { 2: m('campo.valor'), 3: m('contador.valor') } },
+      },
+    },
+    timer: timer && { ...FOCO_ATE_10H25, tarefa: m('timer.tarefa'), passo: m('timer.passo'), ctx: m('timer.ctx'), preset: m('timer.preset'), som: m('timer.som'), ...timer(m) },
+  });
+  const app = await abrir({ agora, config, estado });
+  const gpu = { nome: m('gpu.nome'), uso: 90, processos: [{ nome: m('gpu.processo'), pid: 1, vram: null }] };
+  const leitura = amostra(16e9, { ponto: m('disco.ponto'), livre: 25, total: 100 });
+  app.emitir('sistema', [{ ...leitura, gpus: [{ ...leitura.gpus[0], ...gpu }] }, false]);
+
+  const vistas = [];
+  const ver = sel => vistas.push([sel, app.$(sel).innerHTML]);
+  const abas = ['hoje', 'foco', 'semana', 'fechamento', 'sistema', 'ajustes'];
+  ver('#aviso');
+  for (const aba of abas) { app.irPara(aba); ver('#' + aba) }
+  app.irPara('fechamento');
+  await app.clicar(app.$('#fechamento').innerHTML.match(/<button[^>]*data-act="abrirRotina"[^>]*>/)[0]);
+  for (const passo of rotina.passos) {
+    ver('#modal');
+    if (passo.t === 'campo') app.$('#mCampo').value = m('campo.digitado');
+    app.clicarModal(passo === rotina.passos.at(-1) ? 'completo' : 'prox');
+  }
+  for (const aba of abas) { app.irPara(aba); ver('#' + aba) } // o que foi digitado virou tarefa
+  if (!timer) { comecarFoco(app); ver('#yt'); ver('#foco') }
+  app.emitir('sistema', [{ ...leitura, gpus: [], gpuErro: m('gpu.erro') }, false]);
+  app.irPara('sistema'); ver('#sistema');
+
+  // Um estado e um config recusados levam o nome do campo para o aviso.
+  const recusado = await abrir({ agora, config: configCom([{ ...ALMOCO, ctx: m('recusado.ctx') }]), estado: { dias: { [m('recusado.dia')]: 5 } } });
+  vistas.push(['#aviso', recusado.$('#aviso').innerHTML]);
+  return vistas;
+}
+
+test('varredura: nenhum texto livre do config ou do estado vira marcação em nenhuma tela', async () => {
+  const nomes = new Set(), vistos = new Set();
+  const hostil = nome => `"'><i data-x=${nome}>&lt;`;
+  const marcar = nome => { nomes.add(nome); return hostil(nome) };
+  const cenas = [
+    [TERCA_10H], ['2026-12-29T12:30:00'], ['2026-12-29T13:30:00'], ['2026-12-29T14:30:00'],
+    [TERCA_10H, () => ({})],
+    [TERCA_10H, () => ({ pausado: true, restante: 60000 })],
+    [TERCA_10H, () => ({ fase: 'pausa' })],
+    [TERCA_10H, () => ({ fase: 'registro' })],
+    [TERCA_10H, m => ({ fase: m('timer.fase'), pausado: m('timer.pausado'), restante: 60000 })],
+  ];
+  for (const cena of cenas) {
+    const sujas = await percorrer(marcar, ...cena), limpas = await percorrer(nome => `«${nome}»`, ...cena);
+    for (const [i, [tela, html]] of sujas.entries()) {
+      const onde = `${tela}, cena ${cenas.indexOf(cena)}`, suja = lerHtml(html), limpa = lerHtml(limpas[i][1]);
+      assert.doesNotMatch(html, /<i\b|><i data-x/, onde);
+      assert.deepEqual(suja.tags, limpa.tags, onde);
+      // Cada marcador aparece exatamente onde o texto inofensivo apareceria, como foi escrito.
+      assert.deepEqual(suja.valores, limpa.valores.map(v => v.replace(/«([\w.]+)»/g, (_, nome) => hostil(nome))), onde);
+      for (const v of suja.valores) for (const [, nome] of v.matchAll(/<i data-x=([\w.]+)>/g)) vistos.add(nome);
+    }
+  }
+  // O que não chega à tela: serve só de chave, comparação ou liga/desliga, ou foi descartado na carga.
+  // Se um campo destes passar a aparecer, ou se outro deixar de ser exercitado, esta lista acusa.
+  assert.deepEqual([...nomes].filter(n => !vistos.has(n)).sort(), [
+    'campo.ctx', 'checklist.valor', 'contador.valor', 'copiar.titulo', 'dias.chave', 'fechado', 'inbox.ts',
+    'lazer.chave', 'lazer.valor', 'passo.t', 'sessao.passo', 'tarefa.ctx', 'timer.ctx', 'timer.pausado',
+    'timer.preset', 'timer.som', 'ultimo.ctx', 'ultimo.passo', 'ultimo.preset', 'youtube',
+  ]);
 });
