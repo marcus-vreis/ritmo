@@ -43,7 +43,9 @@ cargo test --lib --manifest-path src-tauri/Cargo.toml  # detector de treino, lei
 ```
 
 `npm test` não precisa de `npm install` e não abre janela: carrega o `src/app.js` e o `src/mini.js` com DOM, relógio e Tauri simulados (`tests/arnes.mjs`).
-A varredura (`tests/varredura*.mjs`) troca cada campo do config de exemplo e de um estado gravado pelo próprio app por valores errados e passa por todas as telas: ou tudo funciona, ou o aviso diz o campo. Campo novo que uma tela use entra em `FORMA_CONFIG` ou `FORMA_ESTADO`, no `src/app.js`.
+A varredura (`tests/varredura*.mjs`) troca cada campo do config de exemplo e de um estado gravado pelo próprio app por valores errados, um por vez. O valor recusado na carga precisa de um aviso que diga o campo; com o aceito, o app é usado.
+Uma troca aceita passa pelas seis abas, por um roteiro guiado, pelo widget e pelas notificações. Nos blocos de `semana`, só pelas abas Hoje e Semana, pelo widget e pelas notificações. Os campos do timer são trocados em cada situação em que ele pode estar salvo: foco rodando ou pausado, registro, pausa rodando ou pausada.
+Campo novo que uma tela use entra em `FORMA_CONFIG` ou `FORMA_ESTADO`, no `src/app.js`.
 
 ## Configurar a rotina
 
@@ -64,7 +66,7 @@ Tipos de passo (`t`): `texto` (`titulo`, `corpo`), `timer` (`min`, `dica`), `cam
 
 ### O que é conferido ao abrir
 
-Ao abrir, recarregar ou importar, o app confere a forma de cada campo que uma tela usa. O aviso traz o caminho do campo e o que se espera dele (no config, até 4 erros por vez; no estado, o primeiro). Exemplos:
+Ao abrir, recarregar ou importar, o app confere a forma de cada campo que uma tela usa. O aviso traz o caminho do campo e o que se espera dele (no config, até 4 erros por vez; no estado, o primeiro). Número tão grande que a data ou a soma calculada com ele deixe de existir também é apontado. Exemplos:
 
 ```
 semana.1[0].ini: use um horário HH:MM

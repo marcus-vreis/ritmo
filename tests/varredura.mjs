@@ -1,12 +1,11 @@
-// A parte comum de varredura-config.test.mjs, varredura-semana.test.mjs e varredura-estado.test.mjs: três arquivos porque o
-// runner do Node roda os arquivos em paralelo.
+// A parte comum dos varredura-*.test.mjs: vários arquivos porque o runner do Node roda os arquivos em paralelo.
 // Varredura de forma: troca cada campo e cada contêiner do config.json e do estado.json por valores hostis,
 // abre o app e usa as telas. Campo novo no exemplo, ou que o app passe a gravar, entra sozinho.
 import assert from 'node:assert/strict';
 import { abrir, abrirMini, EXEMPLO } from './arnes.mjs';
 
 const AUSENTE = Symbol('ausente'); // o campo some do arquivo
-const HOSTIS = [null, 0, 1, '', 'constructor', [], {}, { toString: 1 }, ['12:00'], -1, 1e9, true, AUSENTE];
+const HOSTIS = [null, 0, 1, '', 'constructor', [], {}, { toString: 1 }, ['12:00'], -1, 1e9, 1e300, Number.MAX_VALUE, -Number.MAX_VALUE, true, AUSENTE];
 export const AGORA = '2026-12-29T10:35:00'; // terça, com o bloco das 9h às 12h em andamento
 const ABAS = ['hoje', 'foco', 'semana', 'fechamento', 'sistema', 'ajustes'];
 
@@ -39,12 +38,12 @@ function comecarFoco(app) {
   app.enviar('#formFoco');
 }
 /** Vai do primeiro passo ao último, usando o que cada um oferece, e conclui. */
-async function fazerRoteiro(app, rotina, ver = () => { }) {
+async function fazerRoteiro(app, rotina, ver = () => { }, resposta = 'resposta') {
   await app.clicar(`data-act="abrirRotina" data-r="${rotina}"`);
   for (let passo = 0; passo < 20; passo++) {
     const html = ver('#modal') ?? app.$('#modal').innerHTML;
     for (const m of ['timer', 'mais', 'copiar']) if (html.includes(`data-m="${m}"`)) { app.clicarModal(m); ver('#modal') }
-    if (app.$('#mCampo')) app.$('#mCampo').value = 'resposta';
+    if (app.$('#mCampo')) app.$('#mCampo').value = resposta;
     if (!html.includes('data-m="prox"')) return app.clicarModal('completo');
     app.clicarModal('prox');
   }
@@ -77,6 +76,17 @@ export async function montarEstado() {
   app.avancar(5);
   await app.clicar('data-act="pausar"');
   return JSON.parse(app.arquivos['estado.json']);
+}
+/** O mesmo estado em cada situação de timer que não é a de montarEstado(), com a hora em que o app o gravou.
+    Parte de um bloco que nunca foi pausado: sem o `restante` que uma pausa deixaria no timer. */
+export async function situacoesDoTimer(estado) {
+  const app = await abrir({ agora: AGORA, config: CONFIG, estado: { ...estado, timer: null } }), situacoes = [];
+  const guardar = nome => situacoes.push({ nome, agora: app.ver('Date.now()'), estado: JSON.parse(app.arquivos['estado.json']) });
+  comecarFoco(app); guardar('foco');
+  app.avancar(25); guardar('registro');
+  app.enviar('#formReg'); guardar('pausa');
+  app.emitir('mini-acao', 'pausar'); guardar('pausa pausada'); // a janela não tem este botão na pausa, mas aceita o pedido do widget
+  return situacoes;
 }
 export const ehPai = v => typeof v === 'object' && v !== null;
 /** Caminho de todos os campos e contêineres, a partir da raiz. */
@@ -112,6 +122,7 @@ function conferirAviso(aviso, caminho, valor) {
   if (ultimo === 'ctx') servem.push(`${pai}: contexto "`);
   if (ultimo === 'rotina') servem.push(`${pai}: rotina "`);
   if (valor === AUSENTE && typeof ultimo === 'number') servem.push(pai); // tirado da lista, falta nela
+  if (nome === 'timer.pausado') servem.push('"timer.restante" não é um número'); // pausado, o que falta é o restante
   if (caminho[0] === 'presets' && caminho.length === 3) servem.push(pai);
   // Sem os nomes que os blocos usam, quem está errado é o bloco que aponta para o nada.
   if (caminho.length <= 2 && ['contextos', 'rotinas'].includes(caminho[0]) && (valor === AUSENTE || caminho.length === 1)) servem.push(caminho[0] === 'contextos' ? ': contexto "' : ': rotina "');
@@ -148,18 +159,20 @@ export async function usar(app, rotina, soAgenda) {
   app.irPara('hoje');
   for (const act of ['top', 'feito', 'feito', 'lazer', 'habito']) for (const b of botoes(app, 'hoje', act).slice(0, 4)) await app.clicar(b);
   ver('#hoje');
-  await fazerRoteiro(app, rotina, ver);
+  await fazerRoteiro(app, rotina, ver, 'outra resposta'); // a mesma do estado salvo não viraria outra tarefa
 
   // O bloco salvo, se houver, termina; depois um novo.
   if (app.ver('S.timer')) {
     app.irPara('foco'); // o pausado volta
+    if (app.ver('S.timer.fase === "foco" && !S.timer.pausado')) { await app.clicar(botoes(app, 'foco', 'pausar')[0]); verTudo('foco', 'hoje') }
     while (app.ver('S.timer.fase === "foco" && !!S.timer.pausado')) await app.clicar(botoes(app, 'foco', 'pausar')[0]);
     verTudo('foco', 'hoje');
     for (let i = 0; i < 2 && app.ver('S.timer'); i++) { // fim do foco, fim da pausa
-      app.avancar(Math.max(0, app.ver('restante()')) / 60000);
+      if (app.ver('S.timer.fase') !== 'registro') app.avancar(Math.max(0, app.ver('restante()')) / 60000); // no registro não há o que esperar
       verTudo('hoje', 'foco');
       if (app.ver('S.timer?.fase') === 'registro') { app.enviar('#formReg'); verTudo('hoje', 'foco') }
     }
+    if (app.ver('S.timer')) await encerrarSalvo(app); // uma pausa pausada não termina sozinha
   }
   const tarefa = botoes(app, 'hoje', 'focarTarefa')[0];
   if (tarefa) { app.irPara('hoje'); await app.clicar(tarefa); ver('#foco') }
@@ -175,11 +188,20 @@ export async function usar(app, rotina, soAgenda) {
   verTudo('fechamento', 'semana', 'foco');
   conferirSaidas(app);
 }
+/** Encerra, ou pula, o bloco que veio do arquivo. O registro não tem este botão. */
+async function encerrarSalvo(app) {
+  app.irPara('foco');
+  for (const b of botoes(app, 'foco', 'encerrar')) await app.clicar(b);
+  for (const aba of ['foco', 'hoje', 'semana']) { app.irPara(aba); semLixo(app.$('#' + aba).innerHTML.replace(/ data-[\w-]+="[^"]*"/g, ''), '#' + aba) }
+  conferirSaidas(app);
+}
 /** O que sai da janela: notificações, perguntas, texto copiado e o arquivo gravado. */
 function conferirSaidas(app) {
   for (const [chave, a] of Object.entries(app.alarmes)) semLixo(`${a.titulo} ${a.corpo}`, `notificação ${chave}`);
   for (const t of [...app.perguntas, ...app.copiados]) semLixo(t, 'pergunta ou texto copiado');
   if (app.recusas.length) throw new Error(app.recusas[0]);
+  const sumida = app.arquivos['estado.json']?.match(/"[^"]*NaN[^"]*"/); // uma tarefa sem data válida não aparece em tela nenhuma
+  if (sumida) throw new Error(`${sumida[0]} gravado no estado.json`);
   app.ver('interpretarEstado(JSON.stringify(S)) && 0'); // o que ficou gravado abre da próxima vez
 }
 
@@ -207,6 +229,7 @@ async function provar({ config, estado, agora, rotina, caminho, valor }) {
     return 'recusado';
   }
   await usar(app, rotina, caminho[0] === 'semana');
+  if (caminho[0] === 'timer') await encerrarSalvo(await abrir({ agora, config, estado })); // usar() o leva até o fim
   return 'aceito';
 }
 

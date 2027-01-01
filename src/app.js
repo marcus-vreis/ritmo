@@ -86,17 +86,22 @@ const objeto = (campos, cada) => ({ ok: ehObjeto, erro: 'não é um objeto', cam
 const porNome = cada => ({ ok: ehColecao, erro: 'não é um objeto', cada }); // em lista também serve: a posição é o nome
 const lista = cada => ({ ok: Array.isArray, erro: 'não é uma lista', cada });
 const textos = (...nomes) => Object.fromEntries(nomes.map(n => [n, TEXTO]));
+// Um número finito pode não caber na data que sai dele. `cabe` faz a conta que o app faria; o limite é só o do Date do JavaScript.
+const emData = (f, cabe) => v => f.ok(v) && (v ?? null) !== null && !cabe(v) ? { ok: () => false, erro: 'não cabe em uma data: número fora do limite' } : f;
+const ehInstante = ms => !Number.isNaN(new Date(ms).getTime());
+const terminaEmData = ms => ehInstante(Date.now() + ms);
 const QUALQUER = { ok: () => true };
 const TEXTO = { ok: ehTexto, erro: 'não é um texto' };
 const NUMERO = { ok: ehNumero, erro: 'não é um número' };
+const INSTANTE = emData(NUMERO, ehInstante);
 const HORARIO = { ok: v => typeof v === 'string' && /^\d\d:\d\d$/.test(v), erro: 'use um horário HH:MM' };
 
 const ALVO_MAX = 1000; // cada unidade é uma conta desenhada e um clique: folga para um terço ou um japamala, sem travar a tela
 // O que cada tipo de passo exige a mais. Passo de tipo desconhecido abre vazio, como antes.
 const CAMPOS_DO_PASSO = new Map([
   ['contador', () => ({ alvo: { ok: v => Number.isInteger(v) && v >= 1 && v <= ALVO_MAX, erro: `use um número inteiro de 1 a ${ALVO_MAX}` } })],
-  ['timer', () => ({ min: { ok: v => ehMinutos(v) && v > 0, erro: 'use um número de minutos maior que zero' } })],
-  ['campo', () => ({ tarefaEmDias: { ok: v => v === undefined || ehNumero(v), erro: 'use um número de dias' } })], // null vale zero, como antes
+  ['timer', () => ({ min: emData({ ok: v => ehMinutos(v) && v > 0, erro: 'use um número de minutos maior que zero' }, v => terminaEmData(v * 60000)) })],
+  ['campo', () => ({ tarefaEmDias: emData({ ok: v => v === undefined || ehNumero(v), erro: 'use um número de dias' }, v => !somaDias(hoje(), v).startsWith('NaN')) })], // null vale zero, como antes
   ['lista_do_dia', p => ({
     // Com um nome que não é texto, quem aponta é `cada`, com a posição.
     porDia: { ok: v => ehColecao(v) && (!Object.values(v).every(ehTexto) || [0, 1, 2, 3, 4, 5, 6].every(d => v[d] !== undefined)), erro: 'use uma lista com 7 nomes', cada: TEXTO },
@@ -110,10 +115,10 @@ const TEXTOS_DO_PASSO = textos('titulo', 'corpo', 'dica', 'rotulo', 'prefixoTare
 const PASSO = p => objeto({ ...TEXTOS_DO_PASSO, ...CAMPOS_DO_PASSO.get(p?.t)?.(p) });
 const BLOCO = { ini: HORARIO, fim: HORARIO, ctx: { ok: v => ehTexto(v) && v !== undefined, erro: 'use o nome de um contexto' }, ...textos('titulo', 'rotina') };
 const DATA = { ok: v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v), erro: 'use uma data AAAA-MM-DD' };
-const PRESET = { // a pausa longa é opcional
+const PRESET = emData({ // a pausa longa é opcional
   ok: p => Array.isArray(p) && ehMinutos(p[0]) && p[0] > 0 && ehMinutos(p[1] === null ? 0 : p[1]) && ehMinutos(p[2] ?? 0),
   erro: 'use [foco, pausa, pausa longa] em minutos',
-};
+}, p => p.slice(0, 3).every(min => terminaEmData(min * 60000)));
 const FORMA_CONFIG = objeto({
   contextos: porNome(objeto(textos('nome', 'metaHoras', 'metaBlocos'))), // a cor é com descartarCores()
   presets: opcional(porNome(PRESET)),
@@ -151,21 +156,24 @@ const COM_DIA = item({
 const SESSAO_COM_DIA = item({ minutos: NUMERO, ...textos('ctx', 'tarefa', 'resultado') });
 const TAREFA = t => t?.dia === undefined || t.dia === null ? SEM_DIA : COM_DIA;
 const SESSAO = s => typeof s?.dia === 'string' ? SESSAO_COM_DIA : SEM_DIA;
+// Cada sessão pode ter minutos finitos e a soma delas, que é o que as telas mostram, não.
+const SESSOES = L => Array.isArray(L) && L.reduce((t, s) => t + (typeof s?.dia === 'string' && Number.isFinite(s.minutos) ? Math.abs(s.minutos) : 0), 0) === Infinity
+  ? { ok: () => false, erro: 'não tem uma soma de minutos finita' } : seHouver(lista(SESSAO));
 // O de outra fase sai em descartarTimer().
 const TIMER = T => !T || !FASES.includes(T.fase) ? QUALQUER : objeto({
   duracaoMs: NUMERO,
-  ...(T.fase !== 'pausa' && { iniTs: NUMERO }),
-  ...(T.fase !== 'registro' && (T.pausado ? { restante: NUMERO } : { fimTs: seHouver(NUMERO) })),
+  ...(T.fase !== 'pausa' && { iniTs: INSTANTE }),
+  ...(T.fase !== 'registro' && (T.pausado ? { restante: emData(NUMERO, terminaEmData) } : { fimTs: emData(seHouver(NUMERO), ehInstante) })),
   ciclo: seHouver(NUMERO), ...textos('tarefa', 'passo', 'ctx', 'preset'),
 });
 const FORMA_ESTADO = objeto({
   dias: seHouver(objeto({}, DIA)),
   tarefas: seHouver(lista(TAREFA)),
-  sessoes: seHouver(lista(SESSAO)),
+  sessoes: SESSOES,
   inbox: seHouver(lista(item(textos('texto')))),
   youtube: seHouver(lista()), // o que não for um id sai em interpretarEstado()
   ultimo: seHouver(objeto({ ciclo: seHouver(NUMERO), ...textos('tarefa', 'ctx', 'preset') })),
-  ciclosGpu: seHouver(lista(objeto({ inicioMs: NUMERO, fimMs: NUMERO, processos: lista(TEXTO) }))),
+  ciclosGpu: seHouver(lista(objeto({ inicioMs: INSTANTE, fimMs: INSTANTE, processos: lista(TEXTO) }))),
   // A faixa do controle em Foco. Outro valor faz o WebAudio lançar ou estourar o som.
   volume: seHouver({ ok: v => Number.isFinite(v) && v >= 0 && v <= 1, erro: 'não é um número de 0 a 1' }),
   timer: TIMER,

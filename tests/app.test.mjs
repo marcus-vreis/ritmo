@@ -401,6 +401,13 @@ const QUEBRAM = [
   [{ timer: sem(FOCO_ATE_10H25, 'iniTs') }, '"timer.iniTs" não é um número'],
   [{ timer: { ...FOCO_ATE_10H25, duracaoMs: 'x' } }, '"timer.duracaoMs" não é um número'],
   [{ timer: { ...FOCO_ATE_10H25, pausado: true } }, '"timer.restante" não é um número'],
+  // Número finito, mas que não cabe na data ou na conta em que é usado.
+  ...[1e300, -1e300, 8.64e15 + 1].flatMap(v => [
+    ...['inicioMs', 'fimMs'].map(campo => [{ ciclosGpu: [{ ...CICLO, [campo]: v }] }, `"ciclosGpu[0].${campo}" não cabe em uma data: número fora do limite`]),
+    ...['iniTs', 'fimTs'].map(campo => [{ timer: { ...FOCO_ATE_10H25, [campo]: v } }, `"timer.${campo}" não cabe em uma data: número fora do limite`]),
+    [{ timer: { ...FOCO_ATE_10H25, pausado: true, restante: v } }, '"timer.restante" não cabe em uma data: número fora do limite'],
+  ]),
+  [{ sessoes: [SESSAO, { ...SESSAO, minutos: 1e308 }, { ...SESSAO, minutos: 1e308 }] }, '"sessoes" não tem uma soma de minutos finita'],
 ];
 
 test('importar um backup malformado por dentro diz o campo e não mexe nos dados', async () => {
@@ -1053,6 +1060,29 @@ test('passo de roteiro que não abriria é apontado como erro do config, com o c
   }
 });
 
+test('número do config que não cabe em uma data é apontado como erro, com o campo', async () => {
+  const fora = 'não cabe em uma data: número fora do limite';
+  const casos = [
+    ...[1e300, 1e308, '1e300'].map(min => [{ rotinas: { oracao: { nome: 'Oração', passos: [{ t: 'timer', min }] } } }, `rotinas.oracao.passos[0].min ${fora}`]),
+    ...[1e300, -1e300, 1e9].map(tarefaEmDias => [{ rotinas: { oracao: { nome: 'Oração', passos: [{ t: 'campo', rotulo: 'Entrega', tarefaEmDias }] } } }, `rotinas.oracao.passos[0].tarefaEmDias ${fora}`]),
+    ...[[1e300, 5], [25, 1e300], [25, 5, 1e300], ['1e300', 5]].map(p => [{ presets: { longo: p } }, `presets.longo ${fora}`]),
+  ];
+  for (const [extra, motivo] of casos) {
+    const config = configCom([], extra), app = await abrir({ agora: TERCA_10H, config });
+    const aviso = lerHtml(app.$('#aviso').innerHTML).valores.join('');
+    assert.ok(aviso.endsWith(`usando o exemplo por enquanto: ${motivo}`), `${motivo}: ${aviso}`);
+    assert.equal(app.arquivos['config.json'], config);
+  }
+});
+
+test('número grande que ainda dá uma data continua aceito, sem faixa de negócio', async () => {
+  const config = configCom([], {
+    presets: { longo: [1e6, 1e6, 1e6] }, rotinas: { oracao: { nome: 'Oração', passos: [{ t: 'timer', min: 1e6 }, { t: 'campo', rotulo: 'Entrega', tarefaEmDias: 1e6 }] } },
+  });
+  const app = await abrir({ agora: TERCA_10H, config, estado: { sessoes: [{ ...SESSAO, minutos: 1e300 }], timer: { ...FOCO_ATE_10H25, pausado: true, restante: 1e14 }, ciclosGpu: [{ ...CICLO, fimMs: 8.64e15 }] } });
+  assert.equal(app.$('#aviso').innerHTML, '');
+});
+
 test('campo do config com o tipo errado é apontado pelo caminho, e o arquivo fica como está', async () => {
   const semana = (d, blocos) => ({ semana: { ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(x => [x, []])), [d]: blocos } });
   const casos = [
@@ -1102,6 +1132,14 @@ test('bloco com título em número ou sem título ainda tem lembrete', async () 
     const app = await abrir({ agora: TERCA_10H, config: configCom([{ ...REVISAO, titulo }]) });
     assert.deepEqual(app.recusas, []);
     assert.equal(app.alarmes.ancora.titulo, esperado);
+  }
+});
+
+test('bloco de foco salvo sem a tarefa ainda tem a notificação do fim, sem undefined nem null', async () => {
+  for (const [timer, esperado] of [[FOCO_ATE_10H25, 'escrever'], [sem(FOCO_ATE_10H25, 'tarefa'), ''], [{ ...FOCO_ATE_10H25, tarefa: null }, '']]) {
+    const app = await abrir({ agora: TERCA_10H, estado: { timer } });
+    assert.equal(app.$('#aviso').innerHTML, '');
+    assert.deepEqual(app.alarmes.timer, { quandoMs: FOCO_ATE_10H25.fimTs, titulo: 'Bloco de foco concluído', corpo: `Registre o que saiu de: ${esperado}` });
   }
 });
 
